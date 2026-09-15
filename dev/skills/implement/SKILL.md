@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 实现用户在 Spec 或 tickets 中描述的工作.
 
-实现代码涉及 Module design 时, 调用 `codebase-design`, 应用 Deep Module design 和个人代码设计规范.
+实现时读取并应用 [CODE-DESIGN-STANDARDS.md](../codebase-design/references/CODE-DESIGN-STANDARDS.md), 项目约定优先于个人规范. 涉及 Module design 时, 调用 `codebase-design`, 应用 Deep Module design.
 
 尽量调用 `tdd`, 在 pre-agreed Seams 上实现 behavior.
 
