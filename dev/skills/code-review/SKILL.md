@@ -20,6 +20,8 @@ description: "审查代码变更是否符合已确认需求和项目约定. 当�
 
 涉及模块或文件组织时, 对照项目 `AGENTS.md` 和已有 architecture document 检查职责归属, 依赖方向和拆分规则, 确认结构变化有已确认方案作为依据. 不把 `codebase-design` 的示例目录当成所有项目的强制模板, 不仅因缺少 `docs/architecture.md` 就判定已有项目不合格.
 
+本次新增或拆分文件和目录时, 按 [File And Test Organization](../codebase-design/references/PROJECT-STRUCTURE.md#file-and-test-organization) 检查已有文件复用, 测试归属和拆分依据. 项目约定优先, 不仅凭文件数量报告问题.
+
 分别说明这两方面的结论. 优先报告影响交付的问题, 标明位置, 影响, 依据和修正建议, 并说明未完成的验证.
 
 ## Handoff

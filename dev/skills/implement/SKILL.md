@@ -10,6 +10,8 @@ disable-model-invocation: true
 
 实现时读取并应用 [CODE-DESIGN-STANDARDS.md](../codebase-design/references/CODE-DESIGN-STANDARDS.md), 项目约定优先于个人规范. 涉及 Module design 时, 调用 `codebase-design`, 应用 Deep Module design.
 
+新增或拆分代码文件, 测试文件或目录时, 读取并应用 [File And Test Organization](../codebase-design/references/PROJECT-STRUCTURE.md#file-and-test-organization), 先检查已有归属再决定是否新建. 普通文件调整不触发完整结构确认流程.
+
 尽量调用 `tdd`, 在 pre-agreed Seams 上实现 behavior.
 
 实现期间定期运行 typecheck 和 focused test files. 最后运行 full test suite.
