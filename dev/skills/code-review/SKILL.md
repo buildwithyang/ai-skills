@@ -18,6 +18,8 @@ description: "审查代码变更是否符合已确认需求和项目约定. 当�
 - **Requirements**: 本次范围内的需求和 acceptance criteria 是否完整实现. Spec 提供 requirement ID 时, 用它关联问题和验证证据.
 - **Engineering**: 实现质量是否满足项目约定, Interface contract 和已确认的 architecture decisions.
 
+涉及模块或文件组织时, 对照项目 `AGENTS.md` 和已有 architecture document 检查职责归属, 依赖方向和拆分规则, 确认结构变化有已确认方案作为依据. 不把 `codebase-design` 的示例目录当成所有项目的强制模板, 不仅因缺少 `docs/architecture.md` 就判定已有项目不合格.
+
 分别说明这两方面的结论. 优先报告影响交付的问题, 标明位置, 影响, 依据和修正建议, 并说明未完成的验证.
 
 ## Handoff

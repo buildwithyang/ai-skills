@@ -8,6 +8,8 @@
 
 `shape-idea -> grill-me -> to-spec -> to-tickets -> implement -> code-review`
 
+新项目在需求基本明确后, 由规划阶段调用 `codebase-design` 与用户确认模块职责, 目录划分, 依赖方向和文件拆分规则, 再拆解 implementation tasks. 规则见 [Project Structure](./codebase-design/references/PROJECT-STRUCTURE.md). Planning 阶段返回方案和文档草稿, `implement` 编码前将已确认结构落盘到现有 architecture document 或 `docs/architecture.md`, 并在项目 `AGENTS.md` 中写入简短约束和引用. 后续实现和 review 遵循该约定, 普通功能不重复设计全项目结构.
+
 每个 user-invoked workflow Skill 结束时输出当前适用的 1-3 个 `Next Skills`. 存在可用项时标记一个 Recommended, 没有时输出 `None`. Internal Skills 将结果返回 caller.
 
 需要同步 Domain Model, `CONTEXT.md` 或 ADR 时, 使用 `grill-with-docs` 替代 `grill-me`. 两者不连续调用. `grill-with-docs` 方案确认后, 先显式调用 `domain-modeling` 落盘已确认的文档变更, 再调用 `to-spec`.

@@ -1,11 +1,15 @@
 ---
 name: codebase-design
-description: "Deep Module design discipline. 当用户明确要求设计或改进 Module Interface, 选择 Seam, 提高 testability, 或另一个 Skill 明确调用时使用."
+description: "Deep Module design discipline. 当用户要求确认项目模块和目录划分, 设计或改进 Module Interface, 选择 Seam, 提高 testability, 或另一个 Skill 明确调用时使用."
 ---
 
 # Codebase Design
 
 设计 Deep Module: 用小而稳定的 Interface 隐藏大量 behavior, 将 Interface 放在清晰的 Seam, 并通过同一个 Interface 完成调用和测试. 目标是为 callers 提供 Leverage, 为 maintainers 提供 Locality.
+
+## Project Structure
+
+新项目开始编码前, 或需要改变已确认的模块职责, 目录约定或依赖方向时, 读取 [PROJECT-STRUCTURE.md](references/PROJECT-STRUCTURE.md), 先提出具体方案并与用户确认. 普通功能沿用项目已有约定, 不重复进行全项目结构设计.
 
 ## Vocabulary
 

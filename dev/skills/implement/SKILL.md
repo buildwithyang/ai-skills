@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 实现用户在 Spec 或 tickets 中描述的工作.
 
+编码前读取项目 `AGENTS.md` 和已有 architecture document, 默认位置为 `docs/architecture.md`. 新项目尚未确认结构, 或本次实现需要改变模块职责, 新增顶层目录或改变依赖方向时, 先调用 `codebase-design` 的 Project Structure 流程完成具体方案和确认. 已确认的结构方案先落盘 architecture document 和 `AGENTS.md` 执行约束, 再实现. 已有项目的普通变更沿用约定, 不因为缺少该文档就阻塞或重做全项目设计.
+
 实现时读取并应用 [CODE-DESIGN-STANDARDS.md](../codebase-design/references/CODE-DESIGN-STANDARDS.md), 项目约定优先于个人规范. 涉及 Module design 时, 调用 `codebase-design`, 应用 Deep Module design.
 
 尽量调用 `tdd`, 在 pre-agreed Seams 上实现 behavior.
