@@ -9,6 +9,18 @@
 1. 优先处理 precondition, terminal, rejected, invalid 和 unsupported cases, 然后立即 return 或 raise.
 2. `Long Function` 和 `Complicated Conditional` 触发 design review, 但不自动构成 violation.
 
+## Data Operation Naming
+
+项目自定义的数据操作函数和 API 接口统一使用以下动词加业务对象名, 例如 `createAbc/create_abc`. 避免同类数据操作混用 `read`, `find`, `get`, `fetch`, `list`.
+
+| 操作 | 动词 | 语义 |
+| --- | --- | --- |
+| 新建 | `create` | 创建新实体 |
+| 添加 | `add` | 将已有实体加入集合或建立关系 |
+| 删除 | `del` | 删除实体或解除关系 |
+| 修改 | `update` | 修改已有数据 |
+| 查询 | `get` | 读取数据, 不修改状态 |
+
 ## Database Schema
 
 生成或修改表结构时应用以下规范, review 检查本次变更是否符合这些要求.
