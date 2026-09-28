@@ -1,46 +1,86 @@
 # Project Structure
 
-在需求基本明确之后, 拆解 implementation tasks 和开始编码之前, 与用户确认支撑首批功能的模块职责和项目结构. 目录树表达这些决定, 不预先穷举所有文件.
+新项目编码前, 参考下面的结构, 给出适合当前项目的目录树, 标注模块职责和依赖方向, 与用户确认. 已有项目沿用约定, 只讨论本次需要的结构变化.
 
-## Establish The Baseline
+## Directory Example
 
-先检查项目的 `AGENTS.md`, 已有 architecture document, `CONTEXT.md`, ADR 和相关目录. 沿用已有明确约定和用户在当前会话确认的决定, 不重复索取确认.
+按业务模块聚合, 模块内按职责组织文件. 示例按实际需要取舍, 不要求凑齐文件或创建空目录.
 
-已有项目的局部功能或修复只检查涉及的模块. 缺少 architecture document 本身不构成重新设计整个项目的理由. 需要改变模块职责, 新增顶层目录或改变依赖方向时, 讨论本次变更即可.
+两种语言统一职责命名: `api` 表示接口入口, `schema` 表示数据结构, `service` 表示业务逻辑, `repository` 表示数据访问, `core/database` 表示数据库连接等基础设施. 文件扩展名, 包布局和测试命名遵循各语言约定.
 
-## Discuss A Concrete Proposal
+### Go
 
-先给出推荐方案和关键取舍, 再询问会明显改变设计的未决问题. 方案包含:
+```text
+project/
+|-- backend/
+|   |-- cmd/server/main.go        # 程序入口
+|   |-- internal/
+|   |   |-- auth/                 # 认证模块
+|   |   |   |-- api.go            # HTTP 入口
+|   |   |   |-- api_test.go
+|   |   |   |-- schema.go         # 数据结构
+|   |   |   |-- service.go        # 业务逻辑
+|   |   |   |-- service_test.go
+|   |   |   |-- repository.go     # 数据访问
+|   |   |   `-- repository_test.go
+|   |   |-- device/               # 设备模块, 沿用同类职责命名
+|   |   `-- core/                 # 技术基础设施
+|   |       `-- database.go       # 数据库连接
+|   |-- migrations/              # 数据库迁移
+|   |-- tests/                   # 跨模块集成和 E2E 测试
+|   `-- go.mod
+|-- frontend/
+|-- deploy/                      # 项目部署配置
+`-- docs/                        # 项目文档
+```
 
-- 目录树: 顶层职责, 业务模块位置, 基础设施, 测试, 部署配置和文档的归属.
-- 模块职责: 每个模块负责的 behavior, 数据 ownership, 对外 Interface 和不负责的事项. 不机械地按每张数据库表创建模块.
-- 依赖方向: 允许的跨模块调用及使用的 Interface, 避免循环依赖和绕过 Interface 访问其他模块的内部数据实现. 基础设施不反向依赖业务模块.
-- 文件组织: 同类职责的命名和组织方式, 拆分与新增目录的判断标准.
+### Python
 
-用首批功能中的一个具体调用路径检查方案, 确认入口, 业务行为, 数据访问和跨模块协作都有归属. 不要求用户逐个审批文件, 未决的重要结构决定确认后再开始依赖它的实现.
+参考 SparkDevice 的 `cloud/` 结构, 顶层改为 `backend/`, 文件名按上述职责统一. `<package>` 替换为项目实际包名:
 
-## Default Organization
-
-以下是起点, 根据语言, framework 和现有项目约定调整:
-
-- 有独立前后端的应用可以使用 `backend/`, `frontend/`, `deploy/`, `docs/`. 项目部署配置和项目文档分别统一归到 `deploy/` 和 `docs/`, 模块旁可保留必要的局部说明. 不创建职责重复的第二套目录.
-- 业务代码按模块聚合. Go 后端可以使用 `cmd/<entry>/` 放程序入口, `internal/<module>/` 放业务模块, `internal/platform/` 放技术基础设施. `platform/` 不收纳共享业务规则.
-- 模块内有对应职责时采用 `model.go`, `repository.go`, `service.go`, `handler.go` 等命名. 不要求每个模块凑齐层次, 不提前创建空文件或空目录.
-- 模块测试就近放置, 跨模块集成和 E2E 测试使用项目约定的位置. 不仅为套用示例目录迁移已有代码.
+```text
+project/
+|-- backend/
+|   |-- src/<package>/
+|   |   |-- __init__.py
+|   |   |-- main.py              # 应用入口和组装
+|   |   |-- config.py            # 配置
+|   |   |-- core/
+|   |   |   |-- __init__.py
+|   |   |   `-- database.py      # 数据库连接
+|   |   `-- modules/
+|   |       |-- __init__.py
+|   |       |-- auth/            # 认证模块
+|   |       |   |-- __init__.py
+|   |       |   |-- api.py       # HTTP 入口
+|   |       |   |-- schema.py    # 数据结构
+|   |       |   |-- service.py   # 业务逻辑
+|   |       |   `-- README.md    # 模块说明
+|   |       |-- ai_conversation/ # AI 对话模块
+|   |       |   |-- __init__.py
+|   |       |   |-- agent.py     # Agent 实现
+|   |       |   |-- schema.py
+|   |       |   |-- service.py
+|   |       |   |-- repository.py # 数据访问
+|   |       |   `-- README.md
+|   |       |-- device/          # 设备模块
+|   |       `-- file_manager/    # 文件管理模块
+|   |-- tests/                  # 按被测模块组织测试
+|   |   |-- test_auth_api.py
+|   |   `-- test_ai_conversation.py
+|   |-- pyproject.toml
+|   `-- README.md
+|-- frontend/
+|-- deploy/
+`-- docs/
+```
 
 ## File And Test Organization
 
-- 新增文件或目录前, 先检查所属模块和已有同职责文件, 默认在其中扩展. 同一职责且通常一起修改的代码放在一起, 不以新增 function, type, Interface, 功能或 ticket 作为单独建文件的充分理由.
-- 新建或拆分应基于独立职责, 依赖隔离, 测试环境差异, 或已有文件确实难以维护. 同类模块保持一致的组织方式, 不按行数机械拆分, 也不为减少文件数量强行合成大文件.
-- 测试按被测模块职责和行为组织, 优先扩展已有同职责测试文件, 用不同测试函数, subtests 或表驱动用例区分场景. 不为每个函数, 需求或 ticket 机械创建测试文件. 例如, 同属 Agent 任务操作且共用测试环境的 claim, permissions, review 和 transfer 场景, 可先聚合到 `agent_test.go`, 再按实际维护需要拆分.
-- 模块自身行为的测试归属该模块. `app/` 等应用组装目录只保留确实依赖应用组装或跨模块协作的测试, 不把它作为所有功能测试的默认落点.
-- 单个模块使用的测试辅助函数优先放在该模块的测试辅助文件中. 多个 package 确实需要共享时, 再考虑独立的测试支持 package, 不因一个辅助函数就新增目录.
-- 新目录应承担明确的独立职责. 目录只有一两个文件本身不是问题, 文件数量只提示检查, 不作为拆分或合并的判断标准. Review 检查本次新增文件和目录的归属与拆分依据, 不因此扩大为全项目整理.
+- 默认扩展已有同职责文件. 相关功能和测试放在一起, 不为每个函数, 功能或 ticket 单独建文件.
+- 模块测试和测试辅助代码就近放置, 同一职责的多个场景放在已有测试文件中. 应用组装目录不作为所有功能测试的默认落点.
+- 只有独立职责, 依赖或测试环境需要隔离, 或文件确实难以维护时才拆分. 不按行数或目录内文件数量机械拆分或合并.
 
 ## Record And Apply
 
-确认后的结构以现有 architecture document 为准, 无既有位置时使用 `docs/architecture.md`. 记录目录约定, 模块职责, 依赖关系, 文件拆分规则和关键理由, 不维护逐文件清单或重复的产品 requirements.
-
-在项目 `AGENTS.md` 中加入简短执行约束并链接该文档: 实现遵循已确认的模块职责和目录规则; 改变模块职责, 新增顶层目录或改变依赖方向前, 提出具体变更并确认; 普通文件调整按现有规则执行. 保留原有内容, 不复制整份 architecture document. `CONTEXT.md`, ADR 和 Spec 保持各自职责, 需要引用时使用链接.
-
-遵守调用方的工作阶段. Planning-only 调用只返回完整结构方案, 文档草稿和待确认项, 不写文件. 获得确认并进入允许写入的阶段后, 先落盘文档和执行约束, 再开始相关实现. 已有确认直接沿用, 不追加一次相同的审批.
+确认后将目录树, 职责和依赖约定写入现有架构文档, 默认 `docs/architecture.md`, 并在项目 `AGENTS.md` 中简短引用. Planning-only 阶段只返回草稿, 后续实现阶段先落盘再编码. 已确认的决定不重复询问, 普通文件调整按约定执行.

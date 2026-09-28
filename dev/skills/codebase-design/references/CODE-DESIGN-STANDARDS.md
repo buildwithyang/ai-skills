@@ -21,6 +21,10 @@
 | 修改 | `update` | 修改已有数据 |
 | 查询 | `get` | 读取数据, 不修改状态 |
 
+## Database Access
+
+Go 项目的关系型数据库操作统一使用 GORM.
+
 ## Database Schema
 
 生成或修改表结构时应用以下规范, review 检查本次变更是否符合这些要求.
