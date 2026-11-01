@@ -9,6 +9,11 @@
 1. 优先处理 precondition, terminal, rejected, invalid 和 unsupported cases, 然后立即 return 或 raise.
 2. `Long Function` 和 `Complicated Conditional` 触发 design review, 但不自动构成 violation.
 
+## Directory Naming
+
+An underscore is a valid character in identifiers in most programming languages.
+So we can usually use underscores in most situations, unless the framework or tool has its own naming conventions.
+
 ## Data Operation Naming
 
 项目自定义的数据操作函数和 API 接口统一使用以下动词加业务对象名, 例如 `createAbc/create_abc`. 避免同类数据操作混用 `read`, `find`, `get`, `fetch`, `list`.
