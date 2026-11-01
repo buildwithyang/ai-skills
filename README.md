@@ -23,16 +23,22 @@
 |-- life/
 |   `-- skills/                 Personal and daily-life skills
 |       `-- latest-news/
+|-- productivity/
+|   `-- skills/                 Agent workflow and productivity skills
+|       |-- delegate/
+|       `-- handoff/
 |-- work/
 |   `-- skills/                 Work and domain skills
 |-- .agents/
 |   `-- skills/                 Codex discovery index
 |       |-- code-review -> ../../dev/skills/code-review
 |       |-- codebase-design -> ../../dev/skills/codebase-design
+|       |-- delegate -> ../../productivity/skills/delegate
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- grill-me -> ../../dev/skills/grill-me
 |       |-- grill-with-docs -> ../../dev/skills/grill-with-docs
 |       |-- grilling -> ../../dev/skills/grilling
+|       |-- handoff -> ../../productivity/skills/handoff
 |       |-- implement -> ../../dev/skills/implement
 |       |-- latest-news -> ../../life/skills/latest-news
 |       |-- setup-dev-workflow -> ../../dev/skills/setup-dev-workflow
@@ -44,10 +50,12 @@
 |   `-- skills/                 Claude Code discovery index
 |       |-- code-review -> ../../dev/skills/code-review
 |       |-- codebase-design -> ../../dev/skills/codebase-design
+|       |-- delegate -> ../../productivity/skills/delegate
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- grill-me -> ../../dev/skills/grill-me
 |       |-- grill-with-docs -> ../../dev/skills/grill-with-docs
 |       |-- grilling -> ../../dev/skills/grilling
+|       |-- handoff -> ../../productivity/skills/handoff
 |       |-- implement -> ../../dev/skills/implement
 |       |-- latest-news -> ../../life/skills/latest-news
 |       |-- setup-dev-workflow -> ../../dev/skills/setup-dev-workflow
@@ -67,6 +75,7 @@
 
 - `dev/skills/<skill-name>/`
 - `life/skills/<skill-name>/`
+- `productivity/skills/<skill-name>/`
 - `work/skills/<skill-name>/`
 
 `.agents/skills/` 和 `.claude/skills/` 是由软链接组成的发现索引. 它们不是 Skill 源码目录.
@@ -75,10 +84,12 @@
 
 - `code-review`: `dev/skills/code-review/`
 - `codebase-design`: `dev/skills/codebase-design/`
+- `delegate`: `productivity/skills/delegate/`
 - `domain-modeling`: `dev/skills/domain-modeling/`
 - `grill-me`: `dev/skills/grill-me/`
 - `grill-with-docs`: `dev/skills/grill-with-docs/`
 - `grilling`: `dev/skills/grilling/`
+- `handoff`: `productivity/skills/handoff/`
 - `implement`: `dev/skills/implement/`
 - `latest-news`: `life/skills/latest-news/`
 - `setup-dev-workflow`: `dev/skills/setup-dev-workflow/`
@@ -120,6 +131,14 @@ Skill instructions.
 ```
 
 新增, 移动或删除 Skill 后都需要运行该脚本.
+
+如果需要在其他项目中也能使用这些 Skill, 加上 `--global`:
+
+```bash
+./scripts/sync-skill-links.sh --global
+```
+
+它会额外把绝对路径软链接同步到 `~/.claude/skills/` (Claude Code) 和 `~/.codex/skills/` (Codex), 并清理指向本仓库但已失效的全局链接. 全局目录中的其他 Skill 不受影响.
 
 ## Constraints
 
