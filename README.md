@@ -26,6 +26,7 @@
 |-- productivity/
 |   `-- skills/                 Agent workflow and productivity skills
 |       |-- delegate/
+|       |-- get-to-the-point/
 |       `-- handoff/
 |-- work/
 |   `-- skills/                 Work and domain skills
@@ -35,6 +36,7 @@
 |       |-- codebase-design -> ../../dev/skills/codebase-design
 |       |-- delegate -> ../../productivity/skills/delegate
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
+|       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
 |       |-- grill-with-docs -> ../../dev/skills/grill-with-docs
 |       |-- grilling -> ../../dev/skills/grilling
@@ -52,6 +54,7 @@
 |       |-- codebase-design -> ../../dev/skills/codebase-design
 |       |-- delegate -> ../../productivity/skills/delegate
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
+|       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
 |       |-- grill-with-docs -> ../../dev/skills/grill-with-docs
 |       |-- grilling -> ../../dev/skills/grilling
@@ -66,7 +69,8 @@
 |-- LICENSES/
 |   `-- mattpocock-skills-MIT.txt
 `-- scripts/
-    `-- sync-skill-links.sh
+    |-- sync-skill-links.sh
+    `-- test-sync-skill-links.py
 ```
 
 ## Source Of Truth
@@ -86,6 +90,7 @@
 - `codebase-design`: `dev/skills/codebase-design/`
 - `delegate`: `productivity/skills/delegate/`
 - `domain-modeling`: `dev/skills/domain-modeling/`
+- `get-to-the-point`: `productivity/skills/get-to-the-point/`
 - `grill-me`: `dev/skills/grill-me/`
 - `grill-with-docs`: `dev/skills/grill-with-docs/`
 - `grilling`: `dev/skills/grilling/`
@@ -138,7 +143,28 @@ Skill instructions.
 ./scripts/sync-skill-links.sh --global
 ```
 
-它会额外把绝对路径软链接同步到 `~/.claude/skills/` (Claude Code) 和 `~/.codex/skills/` (Codex), 并清理指向本仓库但已失效的全局链接. 全局目录中的其他 Skill 不受影响.
+全局安装需要 Python 3 来更新指令文件.
+
+全局安装会同步 Skill 软链接, 并默认写入一条短规则, 要求每个新会话首次回复前读取并持续遵循 `get-to-the-point`:
+
+| 工具 | Skill 索引 | 全局指令文件 |
+| --- | --- | --- |
+| Codex | `${CODEX_HOME:-~/.codex}/skills/` | `${CODEX_HOME:-~/.codex}/AGENTS.md` |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/` | `${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md` |
+
+Claude Code 的全局指令入口是 `CLAUDE.md`. Codex 已有非空 `AGENTS.override.md` 时, 也会同步该文件, 以覆盖实际生效的入口. 修改在新的会话中生效.
+
+规则放在 `ai-skills:get-to-the-point` 标记块内, 重跑只更新该块并保留其余用户内容. 全局目录中的其他 Skill 不受影响; 指向本仓库但已失效的 Skill 链接会被清理. 全局链接依赖此仓库路径, 请保留安装时的仓库位置. 缺少 `get-to-the-point/SKILL.md` 时, 全局安装会失败, 不写入失效引用.
+
+不带 `--global` 只同步仓库内索引, 不修改全局指令或全局 Skill 目录.
+
+安装脚本回归检查:
+
+```bash
+python3 scripts/test-sync-skill-links.py
+```
+
+测试使用临时仓库和配置目录, 不修改真实的用户配置.
 
 ## Constraints
 
