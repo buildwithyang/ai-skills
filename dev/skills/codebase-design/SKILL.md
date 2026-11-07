@@ -13,7 +13,7 @@ description: "Deep Module design discipline. 当用户要求确认项目模块�
 
 ## Vocabulary
 
-使用以下精确术语. 不用 component, service, API 或 boundary 替代这些概念, 但保留 repository 已定义的 Domain term.
+使用以下精确术语. 保留 repository 已定义的 Domain term.
 
 - **Module**: 同时具有 Interface 和 Implementation 的任意代码单元. 可以是 function, class, package 或 tier-spanning slice.
 - **Interface**: caller 正确使用 Module 必须理解的完整 contract, 包括 type shape, invariants, ordering, error modes, configuration 和 performance characteristics.
