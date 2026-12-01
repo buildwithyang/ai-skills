@@ -1,0 +1,3 @@
+interface:
+  display_name: "Android USB 手机操作"
+  short_description: "通过 USB 和 ADB 查看并操作 Android 手机,支持截图,点击,滑动及结果核对"
