@@ -22,7 +22,8 @@
 |       `-- to-tickets/
 |-- life/
 |   `-- skills/                 Personal and daily-life skills
-|       `-- latest-news/
+|       |-- latest-news/
+|       `-- english-speech-practice/
 |-- productivity/
 |   `-- skills/                 Agent workflow and productivity skills
 |       |-- delegate/
