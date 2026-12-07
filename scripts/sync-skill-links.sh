@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: $0 [--global]" >&2
-  echo "  --global  also install global skills and get-to-the-point instructions" >&2
+  echo "  --global  also install global skills, the Claude output style and Codex rules" >&2
   echo '            honors CODEX_HOME and CLAUDE_CONFIG_DIR; requires python3' >&2
 }
 
@@ -63,14 +63,14 @@ if [ "$sync_global" = true ]; then
     echo "error: global installation requires python3" >&2
     exit 1
   }
-  has_default_skill=false
-  for skill_name in "${skill_names[@]-}"; do
-    if [ "$skill_name" = get-to-the-point ]; then
-      has_default_skill=true
+  default_skill_file=""
+  for i in "${!skill_names[@]}"; do
+    if [ "${skill_names[$i]}" = get-to-the-point ]; then
+      default_skill_file="$repo_root/${skill_sources[$i]}/SKILL.md"
       break
     fi
   done
-  if [ "$has_default_skill" = false ]; then
+  if [ -z "$default_skill_file" ]; then
     echo "error: global installation requires the get-to-the-point skill" >&2
     exit 1
   fi
@@ -125,52 +125,117 @@ for d in "${!destinations[@]}"; do
 done
 
 if [ "$sync_global" = true ]; then
-  python3 - "$codex_dir" "$claude_dir" <<'PY'
+  python3 - "$codex_dir" "$claude_dir" "$default_skill_file" <<'PY'
+import json
 import os
 from pathlib import Path
 import stat
 import sys
 import tempfile
 
-codex_dir, claude_dir = (Path(arg).absolute() for arg in sys.argv[1:])
-targets = [
-    (codex_dir / "AGENTS.md", codex_dir),
-    (claude_dir / "CLAUDE.md", claude_dir),
-]
-override = codex_dir / "AGENTS.override.md"
-if override.is_file() and override.read_bytes().strip():
-    targets.append((override, codex_dir))
-
+codex_dir, claude_dir, skill_file = (Path(arg).absolute() for arg in sys.argv[1:])
 start = b"<!-- ai-skills:get-to-the-point:start -->"
 end = b"<!-- ai-skills:get-to-the-point:end -->"
-updates = []
-for path, config_dir in targets:
+style_name = "get-to-the-point"
+style_marker = b"\ngenerated-by: ai-skills\n"
+
+
+def read_existing(path):
     if path.is_symlink() and not path.is_file():
-        raise SystemExit(f"error: instruction symlink does not point to a file: {path}")
-    original = path.read_bytes() if path.exists() else b""
-    skill_path = config_dir / "skills/get-to-the-point/SKILL.md"
+        raise SystemExit(f"error: symlink does not point to a file: {path}")
+    return path.read_bytes() if path.exists() else b""
+
+
+def split_block(path, original):
+    """Return the content before and after the managed block, or None."""
+    if start not in original and end not in original:
+        return None
+    if original.count(start) != 1 or original.count(end) != 1:
+        raise SystemExit(f"error: invalid get-to-the-point instruction block: {path}")
+    before, _, rest = original.partition(start)
+    _, found_end, after = rest.partition(end)
+    if not found_end:
+        raise SystemExit(f"error: invalid get-to-the-point instruction block: {path}")
+    return before, after
+
+
+updates = []
+
+# Codex has no output styles, so it keeps a short managed rule.
+codex_targets = [codex_dir / "AGENTS.md"]
+override = codex_dir / "AGENTS.override.md"
+if override.is_file() and override.read_bytes().strip():
+    codex_targets.append(override)
+for path in codex_targets:
+    original = read_existing(path)
+    skill_path = codex_dir / "skills/get-to-the-point/SKILL.md"
     instruction = (
         f"每个新会话首次回答前, 读取并遵循 `{skill_path}` (get-to-the-point). "
         "后续回复持续遵循."
     ).encode("utf-8")
     block = start + b"\n" + instruction + b"\n" + end
-    if start in original or end in original:
-        if original.count(start) != 1 or original.count(end) != 1:
-            raise SystemExit(f"error: invalid get-to-the-point instruction block: {path}")
-        before, _, rest = original.partition(start)
-        _, found_end, after = rest.partition(end)
-        if not found_end:
-            raise SystemExit(f"error: invalid get-to-the-point instruction block: {path}")
-        updated = before + block + after
+    parts = split_block(path, original)
+    if parts is not None:
+        updated = parts[0] + block + parts[1]
     else:
         separator = b"" if not original else b"\n" if original.endswith(b"\n") else b"\n\n"
         updated = original + separator + block + b"\n"
     updates.append((path, original, updated))
 
-# Validate all blocks first; replace the actual file so existing symlinks survive.
+# Claude Code loads the skill as an output style instead of a CLAUDE.md rule.
+claude_md = claude_dir / "CLAUDE.md"
+original = read_existing(claude_md)
+parts = split_block(claude_md, original)
+if parts is not None:
+    before, after = parts
+    if after.startswith(b"\n"):
+        after = after[1:]
+    if not after.strip():
+        before = before.rstrip(b"\n") + b"\n" if before.strip() else b""
+        after = b""
+    updates.append((claude_md, original, before + after))
+
+skill = skill_file.read_bytes()
+if not skill.startswith(b"---\n") or b"\n---\n" not in skill[3:]:
+    raise SystemExit(f"error: missing frontmatter: {skill_file}")
+frontmatter, _, body = skill[4:].partition(b"\n---\n")
+descriptions = [
+    line for line in frontmatter.split(b"\n") if line.startswith(b"description:")
+]
+if len(descriptions) != 1:
+    raise SystemExit(f"error: expected one description in {skill_file}")
+style = (
+    b"---\nname: " + style_name.encode() + b"\n" + descriptions[0] + b"\n"
+    b"keep-coding-instructions: true" + style_marker + b"---\n\n" + body.lstrip(b"\n")
+)
+style_path = claude_dir / "output-styles" / f"{style_name}.md"
+original = read_existing(style_path)
+if original and style_marker not in original.partition(b"\n---\n")[0] + b"\n":
+    raise SystemExit(f"error: refusing to replace unmanaged output style: {style_path}")
+updates.append((style_path, original, style))
+
+settings_path = claude_dir / "settings.json"
+original = read_existing(settings_path)
+try:
+    settings = json.loads(original) if original.strip() else {}
+except json.JSONDecodeError as error:
+    raise SystemExit(f"error: invalid JSON in {settings_path}: {error}")
+if not isinstance(settings, dict):
+    raise SystemExit(f"error: expected a JSON object in {settings_path}")
+previous_style = settings.get("outputStyle")
+if previous_style == style_name:
+    updated = original
+else:
+    settings["outputStyle"] = style_name
+    updated = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if previous_style is not None:
+        print(f"replaced outputStyle {previous_style!r} in {settings_path}")
+updates.append((settings_path, original, updated))
+
+# Validate everything first; replace the actual file so existing symlinks survive.
 for path, original, updated in updates:
     if original == updated:
-        print(f"instructions unchanged: {path}")
+        print(f"unchanged: {path}")
         continue
     target = path.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -185,6 +250,6 @@ for path, original, updated in updates:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    print(f"updated instructions: {path}")
+    print(f"updated: {path}")
 PY
 fi

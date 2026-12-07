@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise skill installation without touching real user configuration."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -44,17 +45,20 @@ class SyncSkillLinksTests(unittest.TestCase):
         other_skill = self.repo / "dev/skills/example/SKILL.md"
         other_skill.parent.mkdir()
         other_skill.write_text("Example skill.\n", encoding="utf-8")
-        self.codex = self.root / "custom codex config"
-        self.claude = self.root / "custom claude config"
         self.env = os.environ.copy()
-        self.env.update(
-            CODEX_HOME=str(self.codex),
-            CLAUDE_CONFIG_DIR=str(self.claude),
+        self.set_config_dirs(
+            self.root / "custom codex config",
+            self.root / "custom claude config",
         )
-        self.instruction_files = (
-            self.codex / "AGENTS.md",
-            self.claude / "CLAUDE.md",
-        )
+
+    def set_config_dirs(self, codex, claude):
+        self.codex = codex
+        self.claude = claude
+        self.env.update(CODEX_HOME=str(codex), CLAUDE_CONFIG_DIR=str(claude))
+        self.codex_rule = codex / "AGENTS.md"
+        self.claude_md = claude / "CLAUDE.md"
+        self.style_path = claude / "output-styles/get-to-the-point.md"
+        self.settings_path = claude / "settings.json"
 
     def run_script(self, *args, success=True):
         result = subprocess.run(
@@ -90,10 +94,32 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.assertTrue(any(str(candidate) in rule for candidate in candidates), rule)
         return content
 
-    def test_global_install_creates_rules_and_links(self):
+    def assert_claude_style(self):
+        style = (self.style_path).read_text(encoding="utf-8")
+        self.assertTrue(style.startswith("---\nname: get-to-the-point\n"), style)
+        frontmatter = style.split("\n---\n", 1)[0]
+        self.assertIn("\ndescription: Be concise.", frontmatter)
+        self.assertIn("\nkeep-coding-instructions: true", frontmatter)
+        self.assertIn("\ngenerated-by: ai-skills", frontmatter)
+        self.assertTrue(style.endswith("\n---\n\nBe concise.\n"), style)
+        settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(settings["outputStyle"], "get-to-the-point")
+        return settings
+
+    def snapshot(self):
+        files = {}
+        for base in (self.codex, self.claude):
+            if base.exists():
+                for path in base.rglob("*"):
+                    if path.is_file() and not path.is_symlink():
+                        files[path] = path.read_bytes()
+        return files
+
+    def test_global_install_creates_rule_style_and_links(self):
         self.run_script("--global")
-        for path in self.instruction_files:
-            self.assert_managed_rule(path)
+        self.assert_managed_rule(self.codex_rule)
+        self.assert_claude_style()
+        self.assertFalse(self.claude_md.exists())
         for base in (self.codex, self.claude):
             link = base / "skills/get-to-the-point"
             self.assertTrue(link.is_symlink())
@@ -102,69 +128,120 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.assertFalse((self.claude / "AGENTS.md").exists())
 
     def test_existing_user_content_is_preserved(self):
-        originals = {
-            self.instruction_files[0]: "# User instructions\n\nKeep my preferences.\n",
-            self.instruction_files[1]: "# User instructions\n\nNo trailing newline.",
-        }
-        for path, original in originals.items():
-            self.write_file(path, original)
-            path.chmod(0o640)
+        original_rule = "# User instructions\n\nNo trailing newline."
+        self.write_file(self.codex_rule, original_rule)
+        self.codex_rule.chmod(0o640)
+        self.write_file(self.claude_md, "# Claude instructions\n")
+        self.write_file(self.settings_path, '{"theme": "dark", "nested": {"a": 1}}')
+        self.settings_path.chmod(0o640)
         self.run_script("--global")
-        for path, original in originals.items():
-            self.assertTrue(self.assert_managed_rule(path).startswith(original))
+        self.assertTrue(self.assert_managed_rule(self.codex_rule).startswith(original_rule))
+        self.assertEqual(self.claude_md.read_text(), "# Claude instructions\n")
+        settings = self.assert_claude_style()
+        self.assertEqual(settings["theme"], "dark")
+        self.assertEqual(settings["nested"], {"a": 1})
+        for path in (self.codex_rule, self.settings_path):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
 
     def test_repeated_global_install_is_idempotent(self):
         self.run_script("--global")
-        before = {path: path.read_bytes() for path in self.instruction_files}
+        before = self.snapshot()
         self.run_script("--global")
-        for path, content in before.items():
-            self.assertEqual(path.read_bytes(), content)
-            self.assert_managed_rule(path)
+        self.assertEqual(self.snapshot(), before)
 
-    def test_existing_block_updates_and_preserves_surrounding_content(self):
+    def test_skill_changes_refresh_generated_style(self):
+        self.run_script("--global")
+        self.skill.write_text(
+            "---\nname: get-to-the-point\ndescription: Be brief.\n---\n\nBe brief.\n",
+            encoding="utf-8",
+        )
+        self.run_script("--global")
+        style = self.style_path.read_text(encoding="utf-8")
+        self.assertIn("\ndescription: Be brief.\n", style)
+        self.assertTrue(style.endswith("\n\nBe brief.\n"), style)
+
+    def test_existing_codex_block_updates_and_preserves_surrounding_content(self):
         before = "# User instructions\n\nBefore block.\n\n"
         after = "\n\nAfter block.\n"
-        for path in self.instruction_files:
-            self.write_file(
-                path,
-                before + START + "\nObsolete managed instruction.\n" + END + after,
-            )
+        self.write_file(
+            self.codex_rule,
+            before + START + "\nObsolete managed instruction.\n" + END + after,
+        )
         self.run_script("--global")
-        for path in self.instruction_files:
-            content = self.assert_managed_rule(path)
-            self.assertEqual(content.split(START, 1)[0], before)
-            self.assertEqual(content.split(END, 1)[1], after)
-            self.assertNotIn("Obsolete managed instruction.", content)
+        content = self.assert_managed_rule(self.codex_rule)
+        self.assertEqual(content.split(START, 1)[0], before)
+        self.assertEqual(content.split(END, 1)[1], after)
+        self.assertNotIn("Obsolete managed instruction.", content)
+
+    def test_legacy_claude_block_is_removed(self):
+        cases = {
+            "# Keep\n\n" + START + "\nOld rule.\n" + END + "\n": "# Keep\n",
+            "# Keep\n" + START + "\nOld rule.\n" + END + "\n\nAfter.\n": "# Keep\n\nAfter.\n",
+            START + "\nOld rule.\n" + END + "\n": "",
+        }
+        for original, expected in cases.items():
+            with self.subTest(original=original):
+                self.write_file(self.claude_md, original)
+                self.run_script("--global")
+                self.assertEqual(self.claude_md.read_text(encoding="utf-8"), expected)
+
+    def test_previous_output_style_is_replaced_and_reported(self):
+        self.write_file(self.settings_path, '{"outputStyle": "Concise"}\n')
+        result = self.run_script("--global")
+        self.assert_claude_style()
+        self.assertIn("'Concise'", result.stdout)
+
+    def test_unmanaged_output_style_is_not_replaced(self):
+        original = "---\nname: get-to-the-point\n---\n\nMine.\n"
+        self.write_file(self.style_path, original)
+        self.write_file(self.codex_rule, "Keep.\n")
+        result = self.run_script("--global", success=False)
+        self.assertIn("unmanaged output style", result.stderr)
+        self.assertEqual(self.style_path.read_text(), original)
+        self.assertEqual(self.codex_rule.read_text(), "Keep.\n")
+        self.assertFalse(self.settings_path.exists())
+
+    def test_invalid_settings_leave_all_files_unchanged(self):
+        for content in ("{not json", "[]"):
+            with self.subTest(content=content):
+                self.write_file(self.settings_path, content)
+                self.write_file(self.codex_rule, "Keep.\n")
+                self.run_script("--global", success=False)
+                self.assertEqual(self.settings_path.read_text(), content)
+                self.assertEqual(self.codex_rule.read_text(), "Keep.\n")
+                self.assertFalse(self.style_path.exists())
 
     def test_local_mode_does_not_write_global_configuration(self):
-        for path in self.instruction_files:
+        for path in (self.codex_rule, self.settings_path):
             self.write_file(path, "Keep existing configuration.\n")
         self.run_script()
-        for path in self.instruction_files:
+        for path in (self.codex_rule, self.settings_path):
             self.assertEqual(path.read_text(), "Keep existing configuration.\n")
             self.assertFalse((path.parent / "skills").exists())
+        self.assertFalse(self.style_path.exists())
         for index in (".agents", ".claude"):
             link = self.repo / index / "skills/get-to-the-point"
             self.assertTrue(link.is_symlink())
             self.assertEqual(link.resolve(), self.skill.parent)
 
     def test_custom_configuration_directories_are_respected(self):
-        self.codex = self.root / "another nested config" / "codex"
-        self.claude = self.root / "another nested config" / "claude"
-        self.env.update(CODEX_HOME=str(self.codex), CLAUDE_CONFIG_DIR=str(self.claude))
+        old_dirs = (self.codex, self.claude)
+        self.set_config_dirs(
+            self.root / "another nested config" / "codex",
+            self.root / "another nested config" / "claude",
+        )
         self.run_script("--global")
-        self.assert_managed_rule(self.codex / "AGENTS.md")
-        self.assert_managed_rule(self.claude / "CLAUDE.md")
-        for old_path in self.instruction_files:
-            self.assertFalse(old_path.parent.exists())
+        self.assert_managed_rule(self.codex_rule)
+        self.assert_claude_style()
+        for old_dir in old_dirs:
+            self.assertFalse(old_dir.exists())
 
     def test_missing_required_skill_fails_before_global_writes(self):
         self.skill.unlink()
-        for path in self.instruction_files:
+        for path in (self.codex_rule, self.settings_path):
             self.write_file(path, "Keep existing configuration.\n")
         self.run_script("--global", success=False)
-        for path in self.instruction_files:
+        for path in (self.codex_rule, self.settings_path):
             self.assertEqual(path.read_text(), "Keep existing configuration.\n")
             self.assertFalse((path.parent / "skills").exists())
         self.assertFalse((self.repo / ".agents").exists())
@@ -176,7 +253,7 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.write_file(override, original)
         self.run_script("--global")
         self.assertTrue(self.assert_managed_rule(override).startswith(original))
-        self.assert_managed_rule(self.codex / "AGENTS.md")
+        self.assert_managed_rule(self.codex_rule)
         before = override.read_bytes()
         self.run_script("--global")
         self.assertEqual(override.read_bytes(), before)
@@ -186,33 +263,41 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.write_file(override, "")
         self.run_script("--global")
         self.assertEqual(override.read_bytes(), b"")
-        self.assert_managed_rule(self.codex / "AGENTS.md")
+        self.assert_managed_rule(self.codex_rule)
 
-    def test_instruction_symlinks_and_their_targets_are_preserved(self):
-        original = "# Shared user instructions\n\nKeep this content.\n"
-        targets = []
-        for index, path in enumerate(self.instruction_files):
-            target = self.root / "shared" / f"instructions-{index}.md"
-            self.write_file(target, original)
-            path.parent.mkdir(parents=True)
+    def test_config_symlinks_and_their_targets_are_preserved(self):
+        contents = {
+            self.codex_rule: "# Shared user instructions\n\nKeep this content.\n",
+            self.settings_path: '{"theme": "dark"}\n',
+        }
+        targets = {}
+        for index, (path, content) in enumerate(contents.items()):
+            target = self.root / "shared" / f"config-{index}"
+            self.write_file(target, content)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.symlink_to(target)
-            targets.append(target)
+            targets[path] = target
         self.run_script("--global")
-        for path, target in zip(self.instruction_files, targets):
+        for path, target in targets.items():
             self.assertTrue(path.is_symlink())
             self.assertEqual(path.resolve(), target)
-            self.assertTrue(self.assert_managed_rule(path).startswith(original))
+        self.assertTrue(
+            self.assert_managed_rule(self.codex_rule).startswith(contents[self.codex_rule])
+        )
+        self.assertEqual(self.assert_claude_style()["theme"], "dark")
 
-    def test_malformed_block_leaves_all_instruction_files_unchanged(self):
+    def test_malformed_block_leaves_all_files_unchanged(self):
         originals = {
-            self.instruction_files[0]: "# Keep my existing Codex instructions.\n",
-            self.instruction_files[1]: START + "\nIncomplete managed block.\n",
+            self.codex_rule: "# Keep my existing Codex instructions.\n",
+            self.claude_md: START + "\nIncomplete managed block.\n",
         }
         for path, original in originals.items():
             self.write_file(path, original)
         self.run_script("--global", success=False)
         for path, original in originals.items():
             self.assertEqual(path.read_text(encoding="utf-8"), original)
+        self.assertFalse(self.style_path.exists())
+        self.assertFalse(self.settings_path.exists())
 
 
 if __name__ == "__main__":
