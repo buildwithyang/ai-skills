@@ -184,6 +184,7 @@ Codex 规则放在 `ai-skills:get-to-the-point` 标记块内, 重跑只更新该
 
 ```bash
 python3 scripts/test-sync-skill-links.py
+python3 scripts/test-digital-me-init.py
 ```
 
 测试使用临时仓库和配置目录, 不修改真实的用户配置.

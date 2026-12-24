@@ -25,11 +25,15 @@
 
 任何机器上的 Claude 或 Codex 都通过同一份 Wiki 工作. `tools/` 目前支持 WeKnora 后端.
 
-1. 安装 Python 3.10 以上和 `weknora` CLI, 确认能访问 WeKnora. 用 `weknora profile add` 添加连接并设为默认, 再用 `weknora auth login` 登录.
-2. clone 本仓库, 按仓库根目录的说明安装 Skill.
-3. 运行 `python3 digital-me/skills/digital-me-init/scripts/init.py --target ~/digital_me`. 它会链接 `tools/`, 并生成待填写的 `config.yaml`.
-4. 在 `config.yaml` 填写知识库 UUID, profile 和两个地址, 再运行一次第 3 步, 生成 `AGENTS.md` 和 `CLAUDE.md`.
-5. 在 `~/digital_me` 运行 `python3 tools/local_kb.py` 检查连接, 再从这个目录启动 Agent.
+1. 安装 Python 3.10 以上. clone 本仓库, 按仓库根目录的说明安装 Skill.
+2. 对 Agent 说 "初始化 Digital Me", 或运行 `python3 digital-me/skills/digital-me-init/scripts/init.py --target ~/digital_me`.
+
+它会检测 `weknora` CLI, 连接和登录状态, 每次给出下一步. 没有安装时先选 WeKnora 放在哪里:
+
+- **本机**: 安装 CLI, 并用 Docker 启动 WeKnora.
+- **远程**: 只安装 CLI, 连接已有的 WeKnora.
+
+连接后选择知识库, 就会生成 `config.yaml`, `AGENTS.md` 和 `CLAUDE.md`. 在 `~/digital_me` 启动 Agent 即可使用.
 
 ## 参考来源
 
