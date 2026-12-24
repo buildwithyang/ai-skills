@@ -1,9 +1,10 @@
-"""Create only the shared agent instructions. Never replace existing rules."""
+"""Create the shared agent instructions and link the tools. Never replace existing files."""
 import argparse
 import re
 from pathlib import Path
 
 assets = Path(__file__).resolve().parents[1] / "assets"
+package = Path(__file__).resolve().parents[3]
 
 
 def instructions(root):
@@ -21,7 +22,24 @@ def instructions(root):
     return (assets / "AGENTS.md").read_text(encoding="utf-8").replace("{{wiki_index}}", value)
 
 
+def prepare(root, check):
+    """Link the shared tools and start config.yaml from the template."""
+    source, link, config = package / "tools", root / "tools", root / "config.yaml"
+    if not source.is_dir():
+        return
+    if not check:
+        root.mkdir(parents=True, exist_ok=True)
+        if not (link.exists() or link.is_symlink()):
+            link.symlink_to(source, target_is_directory=True)
+        if not (config.exists() or config.is_symlink()):
+            config.write_bytes((package / "config.example.yaml").read_bytes())
+            config.chmod(0o600)
+            raise SystemExit(f"Fill in {config}, then run this again")
+    print("tools", "OK" if link.exists() and link.resolve() == source else "missing or custom, preserved")
+
+
 def setup(root, check):
+    prepare(root, check)
     rule = instructions(root).encode("utf-8")
     if not check:
         root.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,12 @@
+digital_me_version: 1
+knowledge_base_id: <知识库 UUID>
+wiki_backend: WeKnora
+wiki_profile: <weknora profile 名称>
+wiki_host: <WeKnora API 地址>
+wiki_web: <WeKnora 网页地址>
+wiki_index: 'python3 tools/wiki.py list --brief'
+wiki_read: 'python3 tools/wiki.py read <slug>'
+wiki_query: 'python3 tools/wiki.py search "<完整问题>"'
+wiki_grep: 'python3 tools/wiki.py grep "<关键词>" "<另一种说法>"'
+wiki_cli: tools/wiki.py
+conversation_cli: tools/conversations.py
