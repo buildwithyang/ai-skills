@@ -7,7 +7,7 @@ description: 把资料编译成有出处, 相互关联, 持续更新的 Wiki. �
 
 知识编译一次, 然后持续更新. 原始资料是只读的依据, Wiki 由 Agent 维护, Schema 约定页面和收录标准.
 
-按工作区配置找到 Wiki, 查看目录. 写入前再读 Schema (工作区的 SCHEMA.md), 没有时用 [模板](assets/schema.md) 起草并请用户确认. 然后只读一个需要的流程:
+按工作区配置找到 Wiki, 查看目录. 写入前再读 Schema (SCHEMA 页), 没有时用 [模板](assets/schema.md) 起草并请用户确认. 然后只读一个需要的流程:
 
 - [ingest](references/ingest.md): 吸收文档, 笔记, 对话或网页.
 - [query](references/query.md): 跨页面综合, 并把有价值的结论存回.
