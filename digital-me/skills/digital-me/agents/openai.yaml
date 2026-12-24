@@ -1,0 +1,4 @@
+interface:
+  display_name: "Digital Me"
+  short_description: "结合个人 Wiki 中的目标, 经历与项目进展, 协助思考, 决策和行动"
+  default_prompt: "用 $digital-me 结合最近的项目决策, 看看下一步最值得验证什么."

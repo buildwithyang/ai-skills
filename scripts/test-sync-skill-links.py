@@ -34,7 +34,7 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.script = self.repo / "scripts" / SOURCE_SCRIPT.name
         self.script.parent.mkdir(parents=True)
         shutil.copy2(SOURCE_SCRIPT, self.script)
-        for category in ("dev", "life", "productivity", "work"):
+        for category in ("dev", "digital-me", "life", "productivity", "work"):
             (self.repo / category / "skills").mkdir(parents=True)
         self.skill = self.repo / "productivity/skills/get-to-the-point/SKILL.md"
         self.skill.parent.mkdir()

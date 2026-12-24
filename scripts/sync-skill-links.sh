@@ -24,7 +24,7 @@ for arg in "$@"; do
 done
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-categories=(dev life productivity work)
+categories=(dev digital-me life productivity work)
 skill_names=()
 skill_sources=()
 

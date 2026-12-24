@@ -20,6 +20,12 @@
 |       |-- tdd/
 |       |-- to-spec/
 |       `-- to-tickets/
+|-- digital-me/
+|   `-- skills/                 Personal AI assistant package
+|       |-- digital-me/
+|       |-- digital-me-init/
+|       |-- digital-me-reflect/
+|       `-- llm-wiki/
 |-- life/
 |   `-- skills/                 Personal and daily-life skills
 |       |-- latest-news/
@@ -36,6 +42,9 @@
 |       |-- code-review -> ../../dev/skills/code-review
 |       |-- codebase-design -> ../../dev/skills/codebase-design
 |       |-- delegate -> ../../productivity/skills/delegate
+|       |-- digital-me -> ../../digital-me/skills/digital-me
+|       |-- digital-me-init -> ../../digital-me/skills/digital-me-init
+|       |-- digital-me-reflect -> ../../digital-me/skills/digital-me-reflect
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
@@ -44,6 +53,7 @@
 |       |-- handoff -> ../../productivity/skills/handoff
 |       |-- implement -> ../../dev/skills/implement
 |       |-- latest-news -> ../../life/skills/latest-news
+|       |-- llm-wiki -> ../../digital-me/skills/llm-wiki
 |       |-- setup-dev-workflow -> ../../dev/skills/setup-dev-workflow
 |       |-- shape-idea -> ../../dev/skills/shape-idea
 |       |-- tdd -> ../../dev/skills/tdd
@@ -54,6 +64,9 @@
 |       |-- code-review -> ../../dev/skills/code-review
 |       |-- codebase-design -> ../../dev/skills/codebase-design
 |       |-- delegate -> ../../productivity/skills/delegate
+|       |-- digital-me -> ../../digital-me/skills/digital-me
+|       |-- digital-me-init -> ../../digital-me/skills/digital-me-init
+|       |-- digital-me-reflect -> ../../digital-me/skills/digital-me-reflect
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
@@ -62,6 +75,7 @@
 |       |-- handoff -> ../../productivity/skills/handoff
 |       |-- implement -> ../../dev/skills/implement
 |       |-- latest-news -> ../../life/skills/latest-news
+|       |-- llm-wiki -> ../../digital-me/skills/llm-wiki
 |       |-- setup-dev-workflow -> ../../dev/skills/setup-dev-workflow
 |       |-- shape-idea -> ../../dev/skills/shape-idea
 |       |-- tdd -> ../../dev/skills/tdd
@@ -79,6 +93,7 @@
 真实 Skill 源码只存放在以下分类目录:
 
 - `dev/skills/<skill-name>/`
+- `digital-me/skills/<skill-name>/`
 - `life/skills/<skill-name>/`
 - `productivity/skills/<skill-name>/`
 - `work/skills/<skill-name>/`
@@ -90,6 +105,9 @@
 - `code-review`: `dev/skills/code-review/`
 - `codebase-design`: `dev/skills/codebase-design/`
 - `delegate`: `productivity/skills/delegate/`
+- `digital-me`: `digital-me/skills/digital-me/`
+- `digital-me-init`: `digital-me/skills/digital-me-init/`
+- `digital-me-reflect`: `digital-me/skills/digital-me-reflect/`
 - `domain-modeling`: `dev/skills/domain-modeling/`
 - `get-to-the-point`: `productivity/skills/get-to-the-point/`
 - `grill-me`: `dev/skills/grill-me/`
@@ -98,6 +116,7 @@
 - `handoff`: `productivity/skills/handoff/`
 - `implement`: `dev/skills/implement/`
 - `latest-news`: `life/skills/latest-news/`
+- `llm-wiki`: `digital-me/skills/llm-wiki/`
 - `setup-dev-workflow`: `dev/skills/setup-dev-workflow/`
 - `shape-idea`: `dev/skills/shape-idea/`
 - `tdd`: `dev/skills/tdd/`
@@ -178,4 +197,5 @@ python3 scripts/test-sync-skill-links.py
 
 ## Upstream Sources
 
+- `digital-me/skills/llm-wiki/` 参考 [Karpathy 的 LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 和 [jackwener/llm-wiki](https://github.com/jackwener/llm-wiki) 重新编写.
 - `dev/skills/code-review/`, `dev/skills/codebase-design/`, `dev/skills/grilling/`, `dev/skills/grill-me/`, `dev/skills/domain-modeling/`, `dev/skills/grill-with-docs/`, `dev/skills/implement/`, `dev/skills/setup-dev-workflow/`, `dev/skills/tdd/`, `dev/skills/to-spec/` 和 `dev/skills/to-tickets/` 基于 [mattpocock/skills](https://github.com/mattpocock/skills) 定制.

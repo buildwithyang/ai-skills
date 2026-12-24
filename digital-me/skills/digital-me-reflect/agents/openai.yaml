@@ -1,0 +1,4 @@
+interface:
+  display_name: "Digital Me Reflect"
+  short_description: "整理新增内容, 更新个人知识, 并发现问题, 机会, 风险和待办"
+  default_prompt: "用 $digital-me-reflect 回看最近的变化, 告诉我最值得注意的事."

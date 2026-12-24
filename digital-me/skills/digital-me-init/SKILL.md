@@ -1,0 +1,17 @@
+---
+name: digital-me-init
+description: 初始化, 检查或调整 Digital Me 工作区. 也响应 digital-init.
+---
+
+# 初始化 Digital Me
+
+先看现有配置和用户说过的话, 已确定的直接沿用. 只要求检查时不修改文件.
+
+1. **用途**: 问一个具体问题, 例如 "最近最想让我帮你持续跟进什么?" 据此推荐最少的栏目, 让用户增删.
+2. **存储**: 选已有知识库或本地 Markdown, 只保留一份权威内容. 查清后端是否自带目录, 历史, 搜索和检查.
+3. **Schema**: 用 [模板](../llm-wiki/assets/schema.md) 起草, 与用户确认收录标准, 对话存原文还是摘要, 能否记录待确认的推断, 以及哪些行动要先问.
+4. **入口**: 在 config.yaml 记录 wiki_backend (单行名称), wiki_index, wiki_schema, 按需记录 wiki_cli, wiki_query (一次查完一个问题的完整命令), wiki_grep (按关键词查遍全部内容的命令) 和 conversation_cli, 不写凭据. 用 scripts/init.py --target <目录> 生成 [一句话规则](assets/AGENTS.md) 和引用它的 CLAUDE.md, --check 只检查. 不覆盖已有规则.
+5. **验证**: 按 [llm-wiki](../llm-wiki/SKILL.md) 创建栏目, 用用户认可的第一条事实验证读写, 不写入样例.
+6. **节奏**: 询问是否用 [digital-me-reflect](../digital-me-reflect/SKILL.md) 定时整理. 确认来源, 时间和排除范围, 并核实任务无人值守时能访问 Wiki. 不默认扫描历史.
+
+最后给出入口和一句符合用户场景的示例.
