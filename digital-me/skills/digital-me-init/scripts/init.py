@@ -8,12 +8,17 @@ assets = Path(__file__).resolve().parents[1] / "assets"
 
 def instructions(root):
     config = root / "config.yaml"
-    if config.is_symlink() or (config.exists() and not config.is_file()):
-        raise SystemExit("Invalid config.yaml")
-    if config.exists() and re.search(r"^wiki_cli:[ \t]*\S", config.read_text(encoding="utf-8"), re.M):
-        return (assets / "AGENTS.md").read_text(encoding="utf-8")
-    # Local Markdown needs no CLI.
-    return "开始任何任务前, 先读取 config.yaml 中 wiki_index 指向的个人 Wiki 索引, 再按索引读取相关页面.\n"
+    if config.is_symlink() or not config.is_file():
+        raise SystemExit("Create config.yaml with wiki_index first")
+    values = re.findall(r"^wiki_index:[ \t]*(\S.*?)[ \t]*$", config.read_text(encoding="utf-8"), re.M)
+    if len(values) != 1:
+        raise SystemExit("Set one wiki_index in config.yaml: a command or a local file path")
+    value = values[0]
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    if not value or "`" in value:
+        raise SystemExit("Invalid wiki_index")
+    return (assets / "AGENTS.md").read_text(encoding="utf-8").replace("{{wiki_index}}", value)
 
 
 def setup(root, check):
