@@ -100,7 +100,13 @@ def sources(root, anchor, start, since):
     home = Path.home()
     codex = Path(os.environ.get("CODEX_HOME", home/".codex"))
     db = codex/"state_5.sqlite"
-    found = False
+    found = anchor is None
+    # A machine without Codex has no database, and that is fine unless a thread was named.
+    if not db.is_file():
+        if anchor:
+            raise SystemExit("未找到 Codex 对话记录")
+        yield from claude_sources(root, home, since)
+        return
     with sqlite3.connect(db.as_uri()+"?mode=ro", uri=True) as conn:
         sql = """SELECT id,rollout_path FROM threads WHERE id=? OR
             (cwd=? AND created_at>=? AND updated_at>=? AND first_user_message<>'' AND agent_role IS NULL
@@ -114,13 +120,17 @@ def sources(root, anchor, start, since):
             yield "Codex", str(UUID(ident)), path
     if not found:
         raise SystemExit("未找到已授权的主对话")
+    yield from claude_sources(root, home, since)
+
+
+def claude_sources(root, home, since):
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR", home/".claude"))/"projects"
     for name in {re.sub('[^a-zA-Z0-9]', '-', str(root)), str(root).replace('/','-')}:
         folder = base/name
         if folder.is_symlink():
             raise SystemExit("拒绝读取链接目录")
         for path in folder.glob("*.jsonl"):
-            if path.is_symlink() or path.stat().st_mtime < since.timestamp():
+            if path.is_symlink() or path.stat().st_mtime < since.timestamp() - 2:
                 continue
             try:
                 ident = str(UUID(path.stem))
@@ -129,14 +139,30 @@ def sources(root, anchor, start, since):
             yield "Claude", ident, path
 
 
+def enable(root, settings):
+    """Opt this workspace in from now on. Earlier chats stay unread."""
+    if settings.exists():
+        raise SystemExit("已经启用过, 配置在 .local/digest.json")
+    now = datetime.now(timezone.utc).isoformat()
+    settings.parent.mkdir(mode=0o700, exist_ok=True)
+    settings.write_text(json.dumps(dict(workspace=str(root), enabled=True, consent=now, cursor=now), indent=2)+"\n")
+    settings.chmod(0o600)
+    print("已启用, 只读取从现在起在这个目录里的对话")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--ack", help="Advance the watermark after verified publication or no change")
+    cli.add_argument("--enable", action="store_true", help="用户同意后启用, 只读取从现在起的对话")
     args = cli.parse_args()
     root = Path.cwd()
     settings = root/".local/digest.json"
     if settings.is_symlink() or settings.parent.is_symlink():
         raise SystemExit("配置路径异常")
+    if args.enable:
+        return enable(root, settings)
+    if not settings.exists():
+        raise SystemExit("还没有启用对话整理. 用户同意后运行 --enable")
     config = json.loads(settings.read_text())
     if config["workspace"] != str(root) or config["enabled"] is not True:
         raise SystemExit("未启用或工作区不匹配")
@@ -156,7 +182,7 @@ def main():
         return
     batches = []
     seen = set()
-    for provider, ident, path in sources(root, str(UUID(config["anchor"])), start, since):
+    for provider, ident, path in sources(root, config.get("anchor") and str(UUID(config["anchor"])), start, since):
         # A forked session copies its parent's history, so report each message once.
         rows = [row for row in records(path, provider, root, since, now) if (provider, *row) not in seen]
         seen.update((provider, *row) for row in rows)

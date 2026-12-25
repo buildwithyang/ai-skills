@@ -1,4 +1,4 @@
-开始任何任务前, 先用 `{{wiki_index}}` 查看个人 Wiki 目录, 再读 IDENTITY 和相关页面.
+开始任何任务前, 先用 `{{wiki_index}}` 查看个人 Wiki 目录, 再读 IDENTITY 和相关页面. 页面没有答案时, 用 `{{wiki_query}}` 搜全部页面和原件, 仍没有再说没有记录.
 
 ## 记录
 

@@ -1,30 +1,46 @@
-"""Detect WeKnora, then create the workspace. Never replace existing files."""
+"""Set up a Digital Me workspace step by step. Never replace existing files."""
 import argparse
 import json
+import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 from urllib.request import urlopen
 
 assets = Path(__file__).resolve().parents[1] / "assets"
 package = Path(__file__).resolve().parents[3]
+templates = package / "skills/llm-wiki/assets"
 
 
 def instructions(root):
     config = root / "config.yaml"
     if config.is_symlink() or not config.is_file():
         raise SystemExit("Create config.yaml with wiki_index first")
-    values = re.findall(r"^wiki_index:[ \t]*(\S.*?)[ \t]*$", config.read_text(encoding="utf-8"), re.M)
-    if len(values) != 1:
+    index = command(config, "wiki_index")
+    if not index:
         raise SystemExit("Set one wiki_index in config.yaml: a command or a local file path")
+    query = command(config, "wiki_query")
+    rule = (assets / "AGENTS.md").read_text(encoding="utf-8").replace("{{wiki_index}}", index)
+    if not query:
+        rule = re.sub(r" [^.]*\{\{wiki_query\}\}[^.]*\.", "", rule)
+    return rule.replace("{{wiki_query}}", query or "")
+
+
+def command(config, name):
+    values = re.findall(rf"^{name}:[ \t]*(\S.*?)[ \t]*$", config.read_text(encoding="utf-8"), re.M)
+    if not values:
+        return None
     value = values[0]
     if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
         value = value[1:-1]
-    if not value or "`" in value:
-        raise SystemExit("Invalid wiki_index")
-    return (assets / "AGENTS.md").read_text(encoding="utf-8").replace("{{wiki_index}}", value)
+    if len(values) > 1 or not value or "`" in value:
+        raise SystemExit(f"Invalid {name}")
+    return value
 
 
 CLI = """安装 weknora CLI (官方目前只支持从源码构建, 需要 Git 和 Go 1.26 以上, 见 https://go.dev/dl):
@@ -138,6 +154,204 @@ def configure(root, state, kb, web):
     config.chmod(0o600)
 
 
+CHOOSE = """还没有工作区. 先确认两件事:
+
+1. 这台机器的个人数据从哪里来 (--start):
+   new   第一次使用, 任何机器上都没有数据. 生成空白页面.
+   join  别的机器已经有数据, 或马上会在别的机器导入. 这里只建空目录, 等同步过来.
+   import  手上有导出的文件夹或 .tar.gz, 在这台机器导入, 另加 --from <路径>.
+   只有一台机器用 new 或 import, 其余都用 join. 否则空白页面会在同步时盖掉真实内容.
+2. 存储 (--backend): 默认 markdown, 即普通文件夹. 已经在用 WeKnora 才选 weknora.
+
+例如: init.py --target ~/digital_me --start join"""
+IGNORE = "// 每台机器各自一份, Syncthing 不同步本文件\n.obsidian/workspace*\n.trash\n.DS_Store\n._*\n*.part\n"
+FOLDERS = ("system", "project", "study", "life", "daily", "sources", "inbox")
+
+
+def location(root):
+    value = field(root / "config.yaml", "wiki_path")
+    return (root / Path(value).expanduser()) if value else None
+
+
+def visible(folder):
+    return [p for p in folder.iterdir() if not p.name.startswith(".")] if folder.is_dir() else []
+
+
+def unpack(source, folder):
+    """Copy an export. Only plain files and folders inside it are accepted."""
+    if source.is_dir():
+        for path in source.rglob("*"):
+            if path.is_symlink():
+                raise SystemExit(f"导入内容里有链接, 已停止: {path.name}")
+        shutil.copytree(source, folder, dirs_exist_ok=True)
+    elif source.is_file() and tarfile.is_tarfile(source):
+        with tarfile.open(source) as tar:
+            for item in tar:
+                name = Path(item.name)
+                if name.is_absolute() or ".." in name.parts or not (item.isfile() or item.isdir()):
+                    raise SystemExit(f"导入内容不安全, 已停止: {item.name}")
+                target = folder / name
+                if item.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(item) as read, target.open("wb") as write:
+                    shutil.copyfileobj(read, write)
+                os.utime(target, (item.mtime, item.mtime))
+    else:
+        raise SystemExit(f"找不到可导入的文件夹或 .tar.gz: {source}")
+    if not (folder / "system/IDENTITY.md").is_file():
+        raise SystemExit("导入内容里没有 system/IDENTITY.md, 请确认选对了文件夹")
+
+
+def create(root, start, source):
+    """Write config.yaml and the Wiki folder. Data that is already there is never touched."""
+    folder = root / "wiki"
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise SystemExit(f"Path conflict: {folder}")
+    if start != "join" and visible(folder):
+        raise SystemExit(f"{folder} 里已有内容. 要沿用它就用 --start join, 不会改动里面的文件")
+    folder.mkdir(parents=True, exist_ok=True)
+    if start == "import":
+        # Check everything before the first file lands in the synced folder.
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            staged = Path(temp) / "wiki"
+            staged.mkdir()
+            unpack(source, staged)
+            for path in visible(staged):
+                path.rename(folder / path.name)
+    if start == "new":
+        for name in ("identity", "schema", "notebook"):
+            page = folder / "system" / f"{name.upper()}.md"
+            page.parent.mkdir(exist_ok=True)
+            page.write_text((templates / f"{name}.md").read_text(encoding="utf-8"), encoding="utf-8")
+    if start != "join":
+        for name in FOLDERS:
+            (folder / name).mkdir(exist_ok=True)
+    if not (folder / ".stignore").exists():
+        (folder / ".stignore").write_text(IGNORE, encoding="utf-8")
+    config = root / "config.yaml"
+    with config.open("x", encoding="utf-8") as output:
+        output.write((package / "config.markdown.yaml").read_text(encoding="utf-8"))
+    config.chmod(0o600)
+
+
+def inspect(root):
+    """What is done and the single next step for a Markdown workspace. Read only."""
+    folder = location(root)
+    identity = folder / "system/IDENTITY.md"
+    schema = folder / "system/SCHEMA.md"
+    text = re.sub(r"(?s)<!--.*?-->|^---\n.*?\n---\n", "", identity.read_text(encoding="utf-8")) if identity.is_file() else ""
+    state = {
+        "system": platform.system(), "wiki": str(folder),
+        "pages": sum(1 for p in folder.rglob("*.md") if p.relative_to(folder).parts[0] not in ("sources", "inbox")
+                     and not any(part.startswith(".") for part in p.relative_to(folder).parts)),
+        "agents": [n for n in ("claude", "codex") if shutil.which(n)],
+        "syncthing_installed": bool(shutil.which("syncthing")),
+        "sync_folder_added": (folder / ".stfolder").exists(),
+        "conflicts": sum(1 for p in folder.rglob("*.sync-conflict-*") if ".stversions" not in p.parts),
+        "digest_enabled": (root / ".local/digest.json").is_file(),
+    }
+    if not identity.is_file():
+        state["next"] = "wait_sync"
+    elif not [line for line in text.splitlines() if line.strip() and not line.startswith("#")]:
+        state["next"] = "identity"
+    elif schema.is_file() and schema.read_bytes() == (templates / "schema.md").read_bytes():
+        state["next"] = "schema"
+    elif state["conflicts"]:
+        state["next"] = "conflicts"
+    else:
+        state["next"] = "ready"
+    return state
+
+
+NEXT = {
+    "wait_sync": "这里还没有数据. 运行 init.py --sync 连接有数据的机器, 等 system/IDENTITY.md 出现后再检测一次. 不要在这里新建系统页.",
+    "identity": "IDENTITY 还是空的. 问用户 \"你主要做什么\" 和 \"最想达成什么\", 写入 system/IDENTITY.md.",
+    "schema": "SCHEMA 还是模板. 和用户确认敏感内容记不记, 对话存摘要还是原文, 再写入 system/SCHEMA.md.",
+    "conflicts": "有同步冲突文件. 运行 python3 tools/notes.py list 查看, 合并后再继续.",
+    "ready": "可以使用了. 连接其他机器用 --sync, 定时整理用 --cron.",
+}
+
+
+SYNC_INSTALL = {
+    "Linux": """安装 Syncthing (Ubuntu/Debian, 用官方源, 系统自带的版本太旧):
+  sudo mkdir -p /etc/apt/keyrings
+  sudo curl -L -o /etc/apt/keyrings/syncthing-archive-keyring.gpg https://syncthing.net/release-key.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2" | sudo tee /etc/apt/sources.list.d/syncthing.list
+  sudo apt-get update && sudo apt-get install syncthing""",
+    "Darwin": "安装 Syncthing (需要 Homebrew):\n  brew install syncthing",
+}
+SYNC_START = {
+    "Linux": "启动, 并在退出终端和重启后保持运行:\n  systemctl --user enable --now syncthing.service\n  sudo loginctl enable-linger $USER",
+    "Darwin": "启动, 并在登录后自动运行:\n  brew services start syncthing",
+}
+DEVICE = r"(?:[A-Z2-7]{7}-){7}[A-Z2-7]{7}"
+
+
+def syncthing(*args):
+    try:
+        run = subprocess.run(["syncthing", *args], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def sync(root, peer):
+    """Share only the Wiki folder with one other machine."""
+    folder = location(root)
+    if not folder:
+        raise SystemExit("只有 Markdown 工作区需要同步")
+    system = platform.system()
+    if not shutil.which("syncthing"):
+        raise SystemExit("\n\n".join(filter(None, [
+            SYNC_INSTALL.get(system, "安装 Syncthing: https://syncthing.net/downloads/"), SYNC_START.get(system), "完成后再次运行."])))
+    if syncthing("cli", "show", "system") is None:
+        raise SystemExit(SYNC_START.get(system, "先启动 Syncthing") + "\n完成后再次运行.")
+    own = syncthing("device-id") or ""
+    if not re.fullmatch(DEVICE, own):
+        raise SystemExit("读不到本机的设备 ID, 请检查 Syncthing 版本, 需要 v2")
+    if not peer:
+        print(f"本机的设备 ID (不是密码, 但只给自己的机器用):\n  {own}\n\n在另一台机器上也这样取得 ID, 然后两边各运行一次:\n  init.py --target {root} --sync <对方的设备 ID>")
+        return
+    peer = peer.strip().upper()
+    if not re.fullmatch(DEVICE, peer) or peer == own:
+        raise SystemExit("设备 ID 不对, 要填对方机器的 ID")
+    if inspect(root)["next"] == "identity":
+        raise SystemExit("IDENTITY 还是空白模板, 同步后可能盖掉对方的真实内容. 先填好, 或者在这台机器上改用 --start join 重新创建")
+    if not (folder / ".stignore").exists():
+        (folder / ".stignore").write_text(IGNORE, encoding="utf-8")
+    add = ("cli", "config", "folders", "digital-me")
+    if peer not in (syncthing("cli", "config", "devices", "list") or "").split():
+        run_sync("cli", "config", "devices", "add", "--device-id", peer)
+    if "digital-me" not in (syncthing("cli", "config", "folders", "list") or "").split():
+        run_sync("cli", "config", "folders", "add", "--id", "digital-me", "--label", "Digital Me", "--path", str(folder))
+    elif os.path.realpath(syncthing(*add, "path", "get") or "") != os.path.realpath(folder):
+        raise SystemExit("Syncthing 里已有另一个叫 digital-me 的文件夹, 已停止")
+    # Syncthing keeps no old versions by default, and a deletion spreads to every machine.
+    run_sync(*add, "versioning", "type", "set", "staggered")
+    run_sync(*add, "versioning", "params", "set", "maxAge", "31536000")
+    if peer not in (syncthing(*add, "devices", "list") or "").split():
+        run_sync(*add, "devices", "add", "--device-id", peer)
+    print("本机已设置好. 对方机器也运行过同样的命令后就会开始同步, 用 --status 查看.")
+
+
+def run_sync(*args):
+    if syncthing(*args) is None:
+        raise SystemExit("Syncthing 设置失败: " + " ".join(args[1:5]))
+
+
+def cron(root):
+    if platform.system() != "Linux":
+        raise SystemExit("定时整理放在常开的 Linux 机器上, 电脑睡眠时不会运行. 这台机器在对话里说 \"整理今天的对话\" 即可.")
+    if " " in str(root):
+        raise SystemExit("工作区路径里有空格, 请换一个目录")
+    print(f"""先手动跑一次, 确认能读写:
+  bash {root}/tools/nightly.sh
+没问题再运行 crontab -e, 加入下面一行 (按本机时区, 每天 22:07). 多台机器只在一台上启用:
+  7 22 * * * /bin/bash {root}/tools/nightly.sh >> {root}/.local/nightly.log 2>&1""")
+
+
 def prepare(root, check):
     """Link the shared tools."""
     source, link = package / "tools", root / "tools"
@@ -176,14 +390,39 @@ if __name__ == "__main__":
     parser.add_argument("--target", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--status", action="store_true", help="只检测, 输出 JSON")
+    parser.add_argument("--start", choices=("new", "join", "import"), help="本机的数据从哪里来, 见不带参数时的说明")
+    parser.add_argument("--from", dest="source", type=Path, help="要导入的文件夹或 .tar.gz")
+    parser.add_argument("--backend", choices=("markdown", "weknora"), help="默认 markdown")
+    parser.add_argument("--sync", nargs="?", const="", metavar="DEVICE_ID", help="不带 ID 时显示本机 ID, 带上对方 ID 时连接两台机器")
+    parser.add_argument("--cron", action="store_true", help="显示定时整理的设置方法, 不修改系统")
     parser.add_argument("--mode", choices=("local", "remote"), help="WeKnora 放在本机或远程")
-    parser.add_argument("--kb", help="知识库 ID")
+    parser.add_argument("--kb", help="WeKnora 知识库 ID")
     parser.add_argument("--web", help="WeKnora 网页地址")
     args = parser.parse_args()
-    target = args.target.expanduser()
+    target = Path(os.path.abspath(args.target.expanduser()))
     existing = target / "config.yaml"
-    # Another backend, such as local Markdown, needs no WeKnora.
-    if args.status or not existing.exists() or field(existing, "wiki_backend") == "WeKnora":
+    if bool(args.source) != (args.start == "import"):
+        raise SystemExit("--start import 和 --from <路径> 要一起用")
+    if args.backend == "weknora" and args.start:
+        raise SystemExit("--start 只用于 markdown")
+    if args.cron or args.sync is not None:
+        if not existing.exists():
+            raise SystemExit("先创建工作区")
+        cron(target) if args.cron else sync(target, args.sync)
+        raise SystemExit
+    weknora_wanted = args.backend == "weknora" or args.mode or args.kb
+    if existing.exists():
+        if args.start:
+            raise SystemExit(f"{existing} 已存在, 不会重新创建. 用 --status 查看下一步")
+        weknora_wanted = field(existing, "wiki_backend") == "WeKnora"
+    elif not weknora_wanted:
+        if args.status:
+            print(json.dumps({"system": platform.system(), "next": "choose"}, ensure_ascii=False, indent=2))
+            raise SystemExit
+        if not args.start or args.check:
+            raise SystemExit(CHOOSE)
+        create(target, args.start, args.source and args.source.expanduser().resolve())
+    if weknora_wanted:
         found = detect(target)
         if args.status:
             print(json.dumps(found, ensure_ascii=False, indent=2))
@@ -192,4 +431,9 @@ if __name__ == "__main__":
             configure(target, found, args.kb, args.web)
         elif found["next"] != "ready":
             raise SystemExit(guide(found, args.mode))
+    elif args.status:
+        print(json.dumps(inspect(target) if location(target) else {"next": "ready"}, ensure_ascii=False, indent=2))
+        raise SystemExit
     setup(target, args.check)
+    if not weknora_wanted and location(target):
+        print("\n下一步: " + NEXT[inspect(target)["next"]])
