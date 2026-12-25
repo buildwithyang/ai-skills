@@ -36,7 +36,7 @@
 
 已经在用 WeKnora 的也可以继续用, 见 [WeKnora 后端](./skills/digital-me-init/references/weknora.md).
 
-## 在新机器上使用
+## 快速开始
 
 需要 Python 3.9 以上, Git, 以及已登录的 Claude Code 或 Codex.
 
@@ -46,7 +46,9 @@ bash ~/ai-skills/scripts/sync-skill-links.sh --global
 mkdir -p ~/digital_me && cd ~/digital_me && claude
 ```
 
-然后说 "初始化 Digital Me", Agent 会一步一步带你完成: 选择数据来源, 填写个人信息, 连接其他机器, 设置每晚整理.
+选择信任这个目录, 然后说 "帮我搭个人知识库". Agent 会问三个问题, 按 [Karpathy 的 LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 建好目录和规则, 用你的第一份资料写出页面, 再回答一个问题来验证.
+
+已经有笔记的, 告诉它文件夹在哪里, 例如 Obsidian 仓库. 它只复制一份, 不改动原来的. 用过 ChatGPT, Claude 或 Gemini 的, 它会给你一段提示词, 把那边记住的个人信息搬过来, 也能[解析导出的聊天记录](./skills/digital-me-init/references/import.md). 多台机器同步和每晚自动整理是可选的, 以后再加也行.
 
 也可以自己运行脚本, 不带参数时会给出说明:
 
@@ -55,6 +57,10 @@ python3 ~/ai-skills/digital-me/skills/digital-me-init/scripts/init.py --target ~
 ```
 
 **有多台机器时**: 只在一台上新建或导入数据, 其余都选 "加入已有数据" (`--start join`). 否则空白页面会在同步时盖掉真实内容.
+
+## 用 Obsidian 查看
+
+用 Obsidian 打开 `~/digital_me/wiki`, 点左侧的 "总览", 就能看到全部页面, 最近更新, 待整理的资料和同步冲突. 不需要插件, 详见[使用说明](./skills/digital-me-init/references/obsidian.md).
 
 ## 常用命令
 
@@ -66,6 +72,7 @@ python3 ~/ai-skills/digital-me/skills/digital-me-init/scripts/init.py --target ~
 | `python3 tools/notes.py search 词1 词2` | 搜页面和原件, 最相关的在前 |
 | `python3 tools/notes.py check` | 检查断链, 缺来源, 同步冲突和明文凭据 |
 | `python3 tools/notes.py snapshot` | 存一份快照到 `.local/snapshots/`, 保留 14 天 |
+| `python3 tools/chats.py import <zip>` | 解析 ChatGPT 或 Claude 的导出, 只存在本机的 `.local/chats/` |
 | `bash tools/nightly.sh` | 立即整理一次, 与每晚的定时任务相同 |
 
 ## 参考来源

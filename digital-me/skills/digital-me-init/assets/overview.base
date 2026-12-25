@@ -1,0 +1,70 @@
+formulas:
+  page: if(title, file.asLink(title), file.asLink())
+properties:
+  formula.page:
+    displayName: 页面
+  note.summary:
+    displayName: 什么时候看
+  file.folder:
+    displayName: 目录
+  file.ext:
+    displayName: 类型
+  file.mtime:
+    displayName: 更新时间
+views:
+  - type: table
+    name: 全部页面
+    filters:
+      and:
+        - file.ext == "md"
+        - not:
+            - file.inFolder("sources")
+            - file.inFolder("inbox")
+            - file.name.contains("sync-conflict")
+    groupBy:
+      property: file.folder
+      direction: ASC
+    order:
+      - formula.page
+      - summary
+      - file.mtime
+    sort:
+      - property: file.mtime
+        direction: DESC
+    columnSize:
+      formula.page: 260
+      note.summary: 480
+  - type: table
+    name: 最近更新
+    filters:
+      and:
+        - file.ext == "md"
+        - not:
+            - file.inFolder("sources")
+            - file.name.contains("sync-conflict")
+    order:
+      - formula.page
+      - file.folder
+      - file.mtime
+    sort:
+      - property: file.mtime
+        direction: DESC
+    limit: 30
+  - type: table
+    name: 待整理
+    filters:
+      and:
+        - file.inFolder("inbox")
+    order:
+      - formula.page
+      - file.ext
+      - file.mtime
+  - type: table
+    name: 同步冲突
+    filters:
+      and:
+        - file.name.contains("sync-conflict")
+    order:
+      - formula.page
+      - file.folder
+      - file.mtime

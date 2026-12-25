@@ -19,12 +19,17 @@ SYSTEM = ("IDENTITY", "SCHEMA", "NOTEBOOK")
 RAW = ("sources", "inbox")
 TEXT = (".md", ".txt")
 CONFLICT = ".sync-conflict-"
-LINK = re.compile(r"\]\((?:<([^>]+)>|([^)\s]+))\)")
+LINK = re.compile(r"\]\((?:<([^>]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+\"[^\"]*\")?\)")
 WIKILINK = re.compile(r"\[\[([^\]|#]+)[^\]]*\]\]")
-CHAT = re.compile(r"^- (?:Claude|Codex) · \d{4}-\d{2}-\d{2} · [a-f0-9]{8,32}$", re.M)
+CHAT = re.compile(r"^- (?:本人口述, \d{4}-\d{2}-\d{2}|(?:Claude|Codex|ChatGPT|Gemini) · \d{4}-\d{2}-\d{2} · [a-f0-9]{8,32})$", re.M)
+# Values need a digit, so prose such as "token: see below" is not flagged. Dates are not values.
 SECRET = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:AKIA|LTAI|ghp_|gho_|glpat-|sk-)[A-Za-z0-9_-]{12,}"
-    r"|(?i:pass(?:word|wd)|app_?key|api[-_ ]?key|secret|token|密码|密钥)[\"'`]*\s*[:=：]\s*[\"'`]*(?=[^\s\"'`]*\d)[A-Za-z0-9_+/=.@!#-]{8,}")
+    r"-----BEGIN [A-Z ]*PRIVATE KEY"
+    r"|\b(?:AKIA|LTAI|AIza|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{12,}"
+    r"|\beyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]+)?|(?i:\bbearer[ \t]+)[\w.~+/=-]{16,}"
+    r"|://[^\s/:@]+:[^\s/@]+@"
+    r"|(?i:pass(?:word|wd)|app[-_ ]?key|api[-_ ]?key|secret|access[-_ ]?key|token|密码|密钥|口令)[\w-]*?[ \t\"'`*]*(?:[:=：|]|是|为)"
+    r"[ \t\"'`*|]*(?!\d{4}-\d{2}-\d{2}(?!\S))(?=[^\s|\u4e00-\u9fff]*\d)[^\s|\u4e00-\u9fff]{8,}")
 KEEP_SNAPSHOTS = 14
 
 
@@ -61,7 +66,13 @@ def is_page(path):
 
 
 def read(path):
-    return path.read_text(encoding="utf-8", errors="replace")
+    data = path.read_bytes()
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(encoding).replace("\r\n", "\n")
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", "replace")
 
 
 def header(text):
@@ -131,7 +142,7 @@ def search(base, name, words):
         out.append(f"## {kind}, 命中 {len(ranked)} 份" + (f", 列出最相关的 {limit} 份" if len(ranked) > limit else ""))
         for matched, _, path, best in ranked[:limit]:
             out.append(f"\n{name}/{path} (命中 {-matched}/{len(words)} 个词)")
-            out += [f"  {n or '文件名'}: {line.strip()[:200]}" for n, line in best]
+            out += [f"  {n or '文件名'}: {SECRET.sub('[已遮盖]', line).strip()[:200]}" for n, line in best]
         out.append("")
     if not any(hits.values()):
         out.append("没有命中. 换同义词, 缩写或英文再搜一次, 仍没有再说明没有记录.")
@@ -140,21 +151,22 @@ def search(base, name, words):
 
 def check(base, name):
     every = list(files(base))
-    present, stems = set(every), {p.stem for p in every}
-    issues = []
+    present = set(every)
+    known = {p.stem for p in every} | {p.name for p in every}
+    urgent, issues, scans = [], [], []
     for path in every:
         shown = f"{name}/{path.as_posix()}"
         if CONFLICT in path.name:
-            issues.append(f"{shown}: 同步冲突, 合并进原页后删除")
+            urgent.append(f"{shown}: 同步冲突, 合并进原页后删除")
             continue
         if path.suffix.lower() == ".pdf" and path.with_name(path.name + ".txt") not in present:
-            issues.append(f"{shown}: PDF 搜不到内容, 用 pdftotext 在旁边存一份 {path.name}.txt")
+            scans.append(shown)
         if path.suffix.lower() not in TEXT:
             continue
         text = read(base / path)
         for n, line in enumerate(text.split("\n"), 1):
             if SECRET.search(line):
-                issues.append(f"{shown}:{n}: 可能有明文凭据, 请遮盖")
+                urgent.append(f"{shown}:{n}: 可能有明文凭据, 请遮盖")
         if not is_page(path):
             continue
         head = header(text)
@@ -165,12 +177,19 @@ def check(base, name):
             if link and not re.match(r"[a-z][a-z0-9+.-]*:", link, re.I):
                 if not (base / path.parent / link).exists():
                     issues.append(f"{shown}: 断链 {link}")
-        issues += [f"{shown}: 断链 [[{t}]]" for t in WIKILINK.findall(body) if t.strip().split("/")[-1] not in stems]
+        issues += [f"{shown}: 断链 [[{t}]]" for t in WIKILINK.findall(body) if t.strip(" \\").split("/")[-1] not in known]
+        titles = re.findall(r"(?m)^## +(.+?)\s*$", body)
+        issues += [f"{shown}: 重复小节 {t}" for t in dict.fromkeys(titles) if titles.count(t) > 1]
         if path.parts[0] != "system":
             source = body.rsplit("\n## 来源\n", 1)[1] if "\n## 来源\n" in body else ""
             if not (LINK.search(source) or CHAT.search(source)):
                 issues.append(f"{shown}: 缺来源")
-    return "\n".join([f"共 {sum(map(is_page, every))} 页, {len(issues)} 个问题", *issues])
+    more = [f"另有 {len(issues) - 60} 个未列出"] if len(issues) > 60 else []
+    if scans:
+        more.append(f"{len(scans)} 份 PDF 搜不到内容, 用到时用 pdftotext 在旁边存一份 <文件名>.pdf.txt, 例如 {scans[0]}")
+    # Credentials and conflicts are never cut from the list.
+    total = len(urgent) + len(issues) + len(scans)
+    return "\n".join([f"共 {sum(map(is_page, every))} 页, {total} 个问题", *urgent, *issues[:60], *more])
 
 
 def archive(base, name, item):
@@ -188,19 +207,22 @@ def archive(base, name, item):
 
 
 def snapshot(root, base):
-    """One private archive per day, outside the synced folder."""
+    """A private archive outside the synced folder. Never replaces an earlier one."""
     folder = root / ".local/snapshots"
     folder.mkdir(parents=True, exist_ok=True)
     (root / ".local").chmod(0o700)
-    target = folder / f"wiki-{datetime.now():%Y-%m-%d}.tar.gz"
+    target = folder / f"wiki-{datetime.now():%Y-%m-%d-%H%M%S}.tar.gz"
     part = target.with_suffix(".part")
     with tarfile.open(part, "w:gz") as tar:
         for path in files(base):
             tar.add(base / path, arcname=path.as_posix())
     part.chmod(0o600)
     part.replace(target)
-    for old in sorted(folder.glob("wiki-????-??-??.tar.gz"))[:-KEEP_SNAPSHOTS]:
-        old.unlink()
+    saved = sorted(folder.glob("wiki-????-??-??-??????.tar.gz"))
+    days = sorted({p.name[5:15] for p in saved})[-KEEP_SNAPSHOTS:]
+    for old in saved:
+        if old.name[5:15] not in days:
+            old.unlink()
     return str(target)
 
 

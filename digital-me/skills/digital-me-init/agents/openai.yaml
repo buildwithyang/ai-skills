@@ -1,4 +1,4 @@
 interface:
   display_name: "Digital Me Init"
-  short_description: "共同确定个人 Wiki 的用途, 栏目, 收录标准, 授权范围和整理节奏"
-  default_prompt: "用 $digital-me-init 帮我确定适合自己的个人 Wiki 结构并初始化工作区."
+  short_description: "快速建立个人知识库: 新建或导入笔记, 多台机器同步, 每晚自动整理"
+  default_prompt: "用 $digital-me-init 帮我快速建立个人知识库."

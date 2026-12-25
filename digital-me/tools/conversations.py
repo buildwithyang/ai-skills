@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import time
 from uuid import UUID
 
 
@@ -79,19 +80,22 @@ def records(path, provider, root, since, until):
     with path.open(encoding="utf8") as file:
         for line in file:
             if not line.endswith("\n"):
-                raise SystemExit("会话仍在写入, 请稍后重试")
+                if time.time() - path.stat().st_mtime < 600:
+                    raise SystemExit("会话仍在写入, 请稍后重试")
+                break  # A crash cut this line off. It will never be completed.
             row = json.loads(line)
             joined = joined or row.get("cwd") == str(root)
             if not joined or not row.get("timestamp"):
                 continue
-            when = instant(row["timestamp"])
-            if when <= since or when > until:
-                continue
             event = message(row, provider)
             if event is None:
                 continue
+            # An opt-out covers the whole chat, also when it was said before the last digest.
             if event[0] == "skip":
                 return []
+            when = instant(row["timestamp"])
+            if when <= since or when > until:
+                continue
             rows.append([row["timestamp"], *event])
     return rows if any(row[1] == "user" for row in rows) else []
 

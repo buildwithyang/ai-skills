@@ -158,6 +158,7 @@ CHOOSE = """还没有工作区. 先确认两件事:
 
 1. 这台机器的个人数据从哪里来 (--start):
    new   第一次使用, 任何机器上都没有数据. 生成空白页面.
+         已有笔记文件夹 (例如 Obsidian) 时另加 --from <文件夹>, 复制一份作为原件, 不改动原文件夹.
    join  别的机器已经有数据, 或马上会在别的机器导入. 这里只建空目录, 等同步过来.
    import  手上有导出的文件夹或 .tar.gz, 在这台机器导入, 另加 --from <路径>.
    只有一台机器用 new 或 import, 其余都用 join. 否则空白页面会在同步时盖掉真实内容.
@@ -165,6 +166,9 @@ CHOOSE = """还没有工作区. 先确认两件事:
 
 例如: init.py --target ~/digital_me --start join"""
 IGNORE = "// 每台机器各自一份, Syncthing 不同步本文件\n.obsidian/workspace*\n.trash\n.DS_Store\n._*\n*.part\n"
+# New notes and dropped files land in inbox, and links stay readable outside Obsidian.
+OBSIDIAN = {"useMarkdownLinks": True, "newLinkFormat": "relative", "alwaysUpdateLinks": True,
+            "newFileLocation": "folder", "newFileFolderPath": "inbox", "attachmentFolderPath": "inbox"}
 FOLDERS = ("system", "project", "study", "life", "daily", "sources", "inbox")
 
 
@@ -201,7 +205,49 @@ def unpack(source, folder):
     else:
         raise SystemExit(f"找不到可导入的文件夹或 .tar.gz: {source}")
     if not (folder / "system/IDENTITY.md").is_file():
-        raise SystemExit("导入内容里没有 system/IDENTITY.md, 请确认选对了文件夹")
+        raise SystemExit("这不是 Digital Me 导出的内容 (没有 system/IDENTITY.md). 普通笔记文件夹请用 --start new --from <文件夹>")
+
+
+SKIP = {"node_modules", "__pycache__"}
+
+
+def collect(source, folder):
+    """Copy existing notes as originals. Hidden files, links and app settings stay behind."""
+    if not source.is_dir():
+        raise SystemExit(f"--start new 的 --from 要是一个笔记文件夹: {source}")
+    count = 0
+    for current, folders, names in os.walk(source):
+        folders[:] = [n for n in folders if not n.startswith(".") and n not in SKIP]
+        for name in names:
+            path = Path(current, name)
+            if name.startswith(".") or path.is_symlink() or not path.is_file():
+                continue
+            target = folder / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+            count += 1
+    if not count:
+        raise SystemExit(f"文件夹里没有可复制的笔记: {source}")
+    return count
+
+
+def fill(folder, source):
+    """Blank system pages, plus a copy of existing notes as originals."""
+    if source:
+        # A leading dot would hide the copy from every tool.
+        name = source.name.lstrip(".") or "notes"
+        count = collect(source, folder / "sources" / name)
+        print(f"已复制 {count} 份笔记到 wiki/sources/{name}/, 原文件夹没有改动")
+    for name in ("identity", "schema", "notebook"):
+        page = folder / "system" / f"{name.upper()}.md"
+        page.parent.mkdir(exist_ok=True)
+        page.write_text((templates / f"{name}.md").read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def inside(root, source):
+    """Compare real folders, so links and letter case on macOS cannot hide an overlap."""
+    real = Path(os.path.realpath(root))
+    return any(p.exists() and os.path.samefile(p, source) for p in (real, *real.parents))
 
 
 def create(root, start, source):
@@ -211,25 +257,33 @@ def create(root, start, source):
         raise SystemExit(f"Path conflict: {folder}")
     if start != "join" and visible(folder):
         raise SystemExit(f"{folder} 里已有内容. 要沿用它就用 --start join, 不会改动里面的文件")
-    folder.mkdir(parents=True, exist_ok=True)
-    if start == "import":
-        # Check everything before the first file lands in the synced folder.
-        with tempfile.TemporaryDirectory(dir=root) as temp:
-            staged = Path(temp) / "wiki"
-            staged.mkdir()
+    if start == "new" and source and source.is_dir() and inside(root, source):
+        raise SystemExit("笔记文件夹不能包含工作区, 请换一个目录")
+    root.mkdir(parents=True, exist_ok=True)
+    # Build everything aside first, so a crash or a bad import never leaves half a Wiki.
+    with tempfile.TemporaryDirectory(dir=root, prefix=".setup-") as temp:
+        staged = Path(temp) / "wiki"
+        staged.mkdir()
+        if start == "import":
             unpack(source, staged)
-            for path in visible(staged):
-                path.rename(folder / path.name)
-    if start == "new":
-        for name in ("identity", "schema", "notebook"):
-            page = folder / "system" / f"{name.upper()}.md"
-            page.parent.mkdir(exist_ok=True)
-            page.write_text((templates / f"{name}.md").read_text(encoding="utf-8"), encoding="utf-8")
-    if start != "join":
-        for name in FOLDERS:
-            (folder / name).mkdir(exist_ok=True)
-    if not (folder / ".stignore").exists():
-        (folder / ".stignore").write_text(IGNORE, encoding="utf-8")
+        if start == "new":
+            fill(staged, source)
+        if start != "join":
+            for name in FOLDERS:
+                (staged / name).mkdir(exist_ok=True)
+            if not (staged / "总览.base").exists():
+                shutil.copyfile(assets / "overview.base", staged / "总览.base")
+            if not (staged / ".obsidian").exists():
+                (staged / ".obsidian").mkdir()
+                (staged / ".obsidian/app.json").write_text(json.dumps(OBSIDIAN, indent=2) + "\n", encoding="utf-8")
+        if not (staged / ".stignore").exists():
+            (staged / ".stignore").write_text(IGNORE, encoding="utf-8")
+        if not folder.exists():
+            staged.rename(folder)
+        else:
+            for path in staged.iterdir():
+                if not (folder / path.name).exists():
+                    path.rename(folder / path.name)
     config = root / "config.yaml"
     with config.open("x", encoding="utf-8") as output:
         output.write((package / "config.markdown.yaml").read_text(encoding="utf-8"))
@@ -256,7 +310,7 @@ def inspect(root):
         state["next"] = "wait_sync"
     elif not [line for line in text.splitlines() if line.strip() and not line.startswith("#")]:
         state["next"] = "identity"
-    elif schema.is_file() and schema.read_bytes() == (templates / "schema.md").read_bytes():
+    elif schema.is_file() and "<!-- 待用户确认" in schema.read_text(encoding="utf-8"):
         state["next"] = "schema"
     elif state["conflicts"]:
         state["next"] = "conflicts"
@@ -268,7 +322,7 @@ def inspect(root):
 NEXT = {
     "wait_sync": "这里还没有数据. 运行 init.py --sync 连接有数据的机器, 等 system/IDENTITY.md 出现后再检测一次. 不要在这里新建系统页.",
     "identity": "IDENTITY 还是空的. 问用户 \"你主要做什么\" 和 \"最想达成什么\", 写入 system/IDENTITY.md.",
-    "schema": "SCHEMA 还是模板. 和用户确认敏感内容记不记, 对话存摘要还是原文, 再写入 system/SCHEMA.md.",
+    "schema": "SCHEMA 还没确认. 写好用途和敏感内容记不记, 给用户看过后, 删掉 \"待用户确认\" 那一行.",
     "conflicts": "有同步冲突文件. 运行 python3 tools/notes.py list 查看, 合并后再继续.",
     "ready": "可以使用了. 连接其他机器用 --sync, 定时整理用 --cron.",
 }
@@ -391,7 +445,7 @@ if __name__ == "__main__":
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--status", action="store_true", help="只检测, 输出 JSON")
     parser.add_argument("--start", choices=("new", "join", "import"), help="本机的数据从哪里来, 见不带参数时的说明")
-    parser.add_argument("--from", dest="source", type=Path, help="要导入的文件夹或 .tar.gz")
+    parser.add_argument("--from", dest="source", type=Path, help="import 时是导出的文件夹或 .tar.gz, new 时是已有的笔记文件夹")
     parser.add_argument("--backend", choices=("markdown", "weknora"), help="默认 markdown")
     parser.add_argument("--sync", nargs="?", const="", metavar="DEVICE_ID", help="不带 ID 时显示本机 ID, 带上对方 ID 时连接两台机器")
     parser.add_argument("--cron", action="store_true", help="显示定时整理的设置方法, 不修改系统")
@@ -401,8 +455,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     target = Path(os.path.abspath(args.target.expanduser()))
     existing = target / "config.yaml"
-    if bool(args.source) != (args.start == "import"):
-        raise SystemExit("--start import 和 --from <路径> 要一起用")
+    if (args.start == "import" and not args.source) or (args.source and args.start not in ("new", "import")):
+        raise SystemExit("--from <路径> 用于 --start import (必填) 或 --start new (已有笔记文件夹)")
     if args.backend == "weknora" and args.start:
         raise SystemExit("--start 只用于 markdown")
     if args.cron or args.sync is not None:
