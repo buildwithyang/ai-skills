@@ -7,34 +7,38 @@
 | L1 | 记忆 | 保存资料, 经历, 工作和学习记录 | [llm-wiki](./skills/llm-wiki/SKILL.md) |
 | L2 | 理解 | 了解性格, 偏好, 价值观, 能力和长期目标 | [digital-me](./skills/digital-me/SKILL.md) |
 | L3 | 思考 | 关联历史经验, 辅助分析, 判断和决策 | [digital-me](./skills/digital-me/SKILL.md) |
-| L4 | 主动 | 发现问题, 机会, 风险和待办事项 | [digital-me-reflect](./skills/digital-me-reflect/SKILL.md) |
+| L4 | 主动 | 发现问题, 机会, 风险和待办事项 | [digital-me](./skills/digital-me/SKILL.md) 回顾, 可选每晚自动运行 |
 | L5 | 执行 | 在授权范围内代表用户完成任务 | [digital-me](./skills/digital-me/SKILL.md) 调用其他 Skill |
 
 层次表示能力, 不对应命令. 用户只说想解决的问题, 由 Agent 选择 Skill. [digital-me-init](./skills/digital-me-init/SKILL.md) 负责首次设置和后续调整.
 
 ## 分工
 
-- Skill 写通用方法, 不写个人信息, 机器路径或指定后端.
-- `tools/` 是访问后端的命令, 地址从工作区 `config.yaml` 读取.
-- 工作区 `AGENTS.md` 写每次都要遵守的基本要求: 目录划分, 记录方式, 哪些事先问用户.
-- 工作区 `config.yaml` 写存储位置和工具路径, 每台机器一份, 不同步.
-- Wiki 写全部个人内容, 换机器或换 Agent 都能读到. 目录优先由后端自动列出.
-- Wiki 的系统页标题全大写, 随使用一起修订: IDENTITY 写目标和偏好, SCHEMA 写页面格式和收录标准, NOTEBOOK 写跨项目经验.
+每条规则只写在一处:
+
+- **Skill** 写目标和做法, 不写个人信息和机器路径. `digital-me` 用知识, `llm-wiki` 维护知识.
+- **工作区 `AGENTS.md`** 写每次都要遵守的边界: 先看目录, 记在哪里, 安全, 哪些事先问用户.
+- **工作区 `config.yaml`** 只写 Wiki 的位置, 每台机器一份, 不同步.
+- **Wiki** 写全部个人内容, 换机器或换 Agent 都能读到. 其中的系统页随使用一起修订:
+  - SCHEMA: 目录, 收录标准和页面格式.
+  - IDENTITY: 你确认过的身份, 长期目标和协作偏好.
+  - NOTEBOOK: 跨项目的经验.
+  - REVIEW: 等你处理的事, 例如资料矛盾, 对你的推断和值得关注的变化. 有内容时才创建, 看目录时会列出来.
 
 ## 数据放在哪里
 
-默认是普通的 Markdown 文件夹, 用 Syncthing 在自己的机器之间同步, 用 Obsidian 或任何编辑器查看.
+普通的 Markdown 文件夹, 用 Syncthing 在自己的机器之间同步, 用 Obsidian 或任何编辑器查看.
 
 ```text
 ~/digital_me/
 ├── AGENTS.md  CLAUDE.md  config.yaml  tools/   每台机器各自生成
+├── code/                                       代码仓库, 不同步, 各自用 Git 管理
 └── wiki/                                       个人数据, 只同步这个文件夹
-    ├── system/  project/  study/  life/  daily/
+    ├── system/     系统页, 以及 log/ 里的整理记录
+    ├── <主题>/     和 Agent 商量后建, 例如 project/ study/ life/
     ├── inbox/      待整理的资料, 随手放进来
-    └── sources/    整理过的原件, 只读
+    └── sources/    整理过的原件, 不改不删, 除非你同意遮盖密码或去掉某些内容
 ```
-
-已经在用 WeKnora 的也可以继续用, 见 [WeKnora 后端](./skills/digital-me-init/references/weknora.md).
 
 ## 快速开始
 
@@ -48,7 +52,7 @@ mkdir -p ~/digital_me && cd ~/digital_me && claude
 
 选择信任这个目录, 然后说 "帮我搭个人知识库". Agent 会问三个问题, 按 [Karpathy 的 LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 建好目录和规则, 用你的第一份资料写出页面, 再回答一个问题来验证.
 
-已经有笔记的, 告诉它文件夹在哪里, 例如 Obsidian 仓库. 它只复制一份, 不改动原来的. 用过 ChatGPT, Claude 或 Gemini 的, 它会给你一段提示词, 把那边记住的个人信息搬过来, 也能[解析导出的聊天记录](./skills/digital-me-init/references/import.md). 多台机器同步和每晚自动整理是可选的, 以后再加也行.
+已经有笔记的, 告诉它文件夹在哪里, 例如 Obsidian 仓库. 它只复制一份, 不改动原来的, 里面的代码仓库会跳过并列出来. 用过 ChatGPT, Claude 或 Gemini 的, 它会给你一段提示词, 把那边记住的个人信息搬过来, 也能[解析导出的聊天记录](./skills/digital-me-init/references/import.md). 多台机器同步和每晚自动整理是可选的, 以后再加也行.
 
 也可以自己运行脚本, 不带参数时会给出说明:
 
@@ -68,16 +72,25 @@ python3 ~/ai-skills/digital-me/skills/digital-me-init/scripts/init.py --target ~
 
 | 命令 | 用途 |
 | --- | --- |
-| `python3 tools/notes.py list` | 列出全部页面, 待整理的资料和同步冲突 |
+| `python3 tools/notes.py list` | 列出全部页面, 待整理的资料, 等你处理的事和同步冲突 |
 | `python3 tools/notes.py search 词1 词2` | 搜页面和原件, 最相关的在前 |
 | `python3 tools/notes.py check` | 检查断链, 缺来源, 同步冲突和明文凭据 |
-| `python3 tools/notes.py snapshot` | 存一份快照到 `.local/snapshots/`, 保留 14 天 |
+| `python3 tools/notes.py log ingest "说明"` | 记一条整理记录, 每台机器每月一个文件 |
+| `python3 tools/notes.py snapshot` | 页面每次打包到 `.local/snapshots/`, 保留 14 天. 原件只复制新增的到 `.local/snapshots/sources/`, 改过的旧副本移到 `replaced/`, 都不会自动删除 |
 | `python3 tools/chats.py import <zip>` | 解析 ChatGPT 或 Claude 的导出, 只存在本机的 `.local/chats/` |
 | `bash tools/nightly.sh` | 立即整理一次, 与每晚的定时任务相同 |
+
+恢复快照: 整个工作区丢了时, 把备份的 `snapshots` 文件夹拿过来, 用 `init.py --target ~/digital_me --start import --from <snapshots>/wiki-<时间>.tar.gz`, 页面和原件会一起恢复. 工作区还在时, 在里面运行:
+
+```bash
+tar -xzf .local/snapshots/wiki-<时间>.tar.gz -C wiki && mkdir -p wiki/sources .local/snapshots/sources && cp -Rf .local/snapshots/sources/. wiki/sources/
+```
+
+快照只在本机. `inbox/` 里的 Markdown 和 txt 在快照里会遮盖常见格式的密码, 不保证全部认出. 密码写进过知识库的, 最好直接换掉. 遮盖密码或去掉不想留的内容后, `.local/snapshots/` 的压缩包, `sources/` 和 `replaced/`, 以及其他机器的 `wiki/.stversions/` 里都可能还有旧副本, 要手动删除, 否则恢复快照时会带回来.
 
 ## 参考来源
 
 - [Karpathy: LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): 原始资料, Wiki 和 Schema 三层, 以及 ingest, query 和 lint. 知识编译一次后持续更新, 好答案存回 Wiki.
-- [jackwener/llm-wiki](https://github.com/jackwener/llm-wiki) (Apache-2.0): 按操作拆分流程, 收录标准, 回写门槛, lint 分级和 research 流程.
+- [jackwener/llm-wiki](https://github.com/jackwener/llm-wiki) (Apache-2.0): 收录标准, 回写门槛和检查方法.
 
 这里按上述思路重新编写. 目录由命令实时列出, 不维护索引文件, 避免多台机器同时改写它.

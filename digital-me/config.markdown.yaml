@@ -1,8 +1,0 @@
-digital_me_version: 1
-wiki_backend: Markdown
-wiki_path: wiki
-wiki_index: 'python3 tools/notes.py list'
-wiki_query: 'python3 tools/notes.py search "<关键词>" "<另一种说法>"'
-wiki_check: 'python3 tools/notes.py check'
-wiki_cli: tools/notes.py
-conversation_cli: tools/conversations.py

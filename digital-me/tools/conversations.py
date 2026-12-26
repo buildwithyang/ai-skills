@@ -156,7 +156,7 @@ def enable(root, settings):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--ack", help="Advance the watermark after verified publication or no change")
+    cli.add_argument("--ack", metavar="UNTIL", help="全部整理成功或确认没有新知识后, 把进度推进到本次返回的 until")
     cli.add_argument("--enable", action="store_true", help="用户同意后启用, 只读取从现在起的对话")
     args = cli.parse_args()
     root = Path.cwd()

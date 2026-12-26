@@ -24,7 +24,6 @@
 |   `-- skills/                 Personal AI assistant package
 |       |-- digital-me/
 |       |-- digital-me-init/
-|       |-- digital-me-reflect/
 |       `-- llm-wiki/
 |-- life/
 |   `-- skills/                 Personal and daily-life skills
@@ -44,7 +43,6 @@
 |       |-- delegate -> ../../productivity/skills/delegate
 |       |-- digital-me -> ../../digital-me/skills/digital-me
 |       |-- digital-me-init -> ../../digital-me/skills/digital-me-init
-|       |-- digital-me-reflect -> ../../digital-me/skills/digital-me-reflect
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
@@ -66,7 +64,6 @@
 |       |-- delegate -> ../../productivity/skills/delegate
 |       |-- digital-me -> ../../digital-me/skills/digital-me
 |       |-- digital-me-init -> ../../digital-me/skills/digital-me-init
-|       |-- digital-me-reflect -> ../../digital-me/skills/digital-me-reflect
 |       |-- domain-modeling -> ../../dev/skills/domain-modeling
 |       |-- get-to-the-point -> ../../productivity/skills/get-to-the-point
 |       |-- grill-me -> ../../dev/skills/grill-me
@@ -107,7 +104,6 @@
 - `delegate`: `productivity/skills/delegate/`
 - `digital-me`: `digital-me/skills/digital-me/`
 - `digital-me-init`: `digital-me/skills/digital-me-init/`
-- `digital-me-reflect`: `digital-me/skills/digital-me-reflect/`
 - `domain-modeling`: `dev/skills/domain-modeling/`
 - `get-to-the-point`: `productivity/skills/get-to-the-point/`
 - `grill-me`: `dev/skills/grill-me/`
@@ -176,7 +172,7 @@ Claude Code 的 output style 直接进入 system prompt, 不依赖模型主动�
 
 Codex 规则放在 `ai-skills:get-to-the-point` 标记块内, 重跑只更新该块并保留其余用户内容. Codex 已有非空 `AGENTS.override.md` 时, 也会同步该文件, 以覆盖实际生效的入口.
 
-所有文件先校验再写入, 任一校验失败时不修改任何配置. 修改在新的会话中生效. 全局目录中的其他 Skill 不受影响; 指向本仓库但已失效的 Skill 链接会被清理. 全局链接依赖此仓库路径, 请保留安装时的仓库位置. 缺少 `get-to-the-point/SKILL.md` 时, 全局安装会失败, 不写入失效引用.
+所有文件先校验再写入, 任一校验失败时不修改任何配置. 修改在新的会话中生效. 全局目录中的其他 Skill 不受影响; 指向本仓库但已失效的 Skill 链接会被清理. 全局链接依赖此仓库路径, 请保留安装时的仓库位置. 从另一份仓库运行 `--global` 会把同名 Skill 切换到那一份, 移动仓库后在新位置重跑一次, 每个 Digital Me 工作区也再运行一次 `init.py --target <工作区>`. 缺少 `get-to-the-point/SKILL.md` 时, 全局安装会失败, 不写入失效引用.
 
 不带 `--global` 只同步仓库内索引, 不修改全局指令或全局 Skill 目录.
 
