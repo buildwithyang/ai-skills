@@ -3,11 +3,14 @@
 
 import json
 import os
+import pty
+import select
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -34,6 +37,7 @@ class SyncSkillLinksTests(unittest.TestCase):
         self.script = self.repo / "scripts" / SOURCE_SCRIPT.name
         self.script.parent.mkdir(parents=True)
         shutil.copy2(SOURCE_SCRIPT, self.script)
+        shutil.copy2(SOURCE_SCRIPT.with_name("select-skills.py"), self.script.parent)
         for category in ("dev", "digital-me", "life", "productivity", "work"):
             (self.repo / category / "skills").mkdir(parents=True)
         self.skill = self.repo / "productivity/skills/get-to-the-point/SKILL.md"
@@ -114,6 +118,64 @@ class SyncSkillLinksTests(unittest.TestCase):
                     if path.is_file() and not path.is_symlink():
                         files[path] = path.read_bytes()
         return files
+
+    def run_menu(self, keys):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        env = dict(self.env, TERM="xterm", LINES="24", COLUMNS="90")
+        with subprocess.Popen(["bash", str(self.script), "--global"], cwd=self.repo,
+                              env=env, stdin=slave, stdout=subprocess.PIPE, stderr=slave) as proc:
+            try:
+                display = b""
+                while b"Space" not in display:
+                    self.assertTrue(select.select([master], [], [], 5)[0], display)
+                    display += os.read(master, 4096)
+                os.write(master, keys)
+                # macOS drains pending terminal output when curses restores the terminal.
+                deadline = time.monotonic() + 5
+                while proc.poll() is None:
+                    self.assertLess(time.monotonic(), deadline, display)
+                    if select.select([master], [], [], 0.05)[0]:
+                        display += os.read(master, 4096)
+                output, _ = proc.communicate(timeout=1)
+                self.assertEqual(proc.returncode, 0, display)
+                return output
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def test_menu_space_and_arrows_install_only_checked_skills(self):
+        self.write_file(self.codex / "skills/get-to-the-point/existing", "keep")
+        self.run_menu(b" \x1bOB  \r")
+        for root in (self.codex, self.claude):
+            self.assertTrue((root / "skills/example/SKILL.md").is_file())
+        self.assertFalse(self.settings_path.exists())
+        self.assertFalse(self.codex_rule.exists())
+        self.assertEqual((self.codex / "skills/get-to-the-point/existing").read_text(), "keep")
+
+    def test_menu_digital_me_only(self):
+        names = {"digital-me", "digital-me-init", "llm-wiki"}
+        for name in names:
+            self.write_file(self.repo / "digital-me/skills" / name / "SKILL.md", name)
+        self.run_menu(b"\x1b[B \x1b[B \x1b[B \r")
+        for root in (self.codex, self.claude):
+            self.assertEqual({p.name for p in (root / "skills").iterdir()}, names)
+        self.assertFalse(self.settings_path.exists())
+        self.assertFalse(self.codex_rule.exists())
+
+    def test_menu_can_select_only_default_style(self):
+        self.run_menu(b"\x1bOB \r")
+        self.assertTrue(self.codex_rule.exists())
+        self.assertTrue(self.style_path.exists())
+        self.assertFalse((self.codex / "skills/example").exists())
+
+    def test_menu_cancel_or_empty_does_not_write(self):
+        for keys in (b" q", b"  \r", b"aa\r"):
+            self.assertIn(b"Nothing changed", self.run_menu(keys))
+            self.assertFalse(self.codex.exists())
+            self.assertFalse(self.claude.exists())
+            self.assertFalse((self.repo / ".agents").exists())
 
     def test_global_install_creates_rule_style_and_links(self):
         self.run_script("--global")

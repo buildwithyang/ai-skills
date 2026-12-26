@@ -2,16 +2,20 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--global]" >&2
-  echo "  --global  also install global skills, the Claude output style and Codex rules" >&2
+  echo "usage: $0 [--global [--all]]" >&2
+  echo "  --global  select global skills in a terminal, or install all without a terminal" >&2
+  echo "  --all     skip the menu and install all skills with --global" >&2
   echo '            honors CODEX_HOME and CLAUDE_CONFIG_DIR; requires python3' >&2
 }
 
 sync_global=false
+install_all=false
+selective=false
 
 for arg in "$@"; do
   case "$arg" in
     --global) sync_global=true ;;
+    --all) install_all=true ;;
     -h|--help)
       usage
       exit 0
@@ -22,6 +26,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [ "$install_all" = true ] && [ "$sync_global" = false ]; then
+  usage
+  exit 1
+fi
 
 repo_root="$(CDPATH="" cd "$(dirname "$0")/.." && pwd)"
 categories=(dev digital-me life productivity work)
@@ -63,6 +72,20 @@ if [ "$sync_global" = true ]; then
     echo "error: global installation requires python3" >&2
     exit 1
   }
+  if [ "$install_all" = false ] && [ -t 0 ] && [ -t 2 ]; then
+    selective=true
+    selection="$(python3 "$repo_root/scripts/select-skills.py" "${skill_sources[@]}")"
+    if [ -z "$selection" ]; then
+      echo "No skills selected. Nothing changed."
+      exit 0
+    fi
+    for i in "${!skill_names[@]}"; do
+      case " $selection " in
+        *" $i "*) ;;
+        *) unset 'skill_names[i]' 'skill_sources[i]' ;;
+      esac
+    done
+  fi
   default_skill_file=""
   for i in "${!skill_names[@]}"; do
     if [ "${skill_names[$i]}" = get-to-the-point ]; then
@@ -70,7 +93,7 @@ if [ "$sync_global" = true ]; then
       break
     fi
   done
-  if [ -z "$default_skill_file" ]; then
+  if [ "$selective" = false ] && [ -z "$default_skill_file" ]; then
     echo "error: global installation requires the get-to-the-point skill" >&2
     exit 1
   fi
@@ -146,6 +169,7 @@ for d in "${!destinations[@]}"; do
     echo "linked $skill_name -> $relative_source ($destination)"
   done
 
+  [ "$selective" = false ] || continue
   for target in "$destination"/*; do
     [ -L "$target" ] || continue
 
@@ -156,7 +180,7 @@ for d in "${!destinations[@]}"; do
   done
 done
 
-if [ "$sync_global" = true ]; then
+if [ "$sync_global" = true ] && [ -n "${default_skill_file:-}" ]; then
   python3 - "$codex_dir" "$claude_dir" "$default_skill_file" <<'PY'
 import json
 import os

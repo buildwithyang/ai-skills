@@ -48,6 +48,11 @@
 ```bash
 git clone https://github.com/buildwithyang/ai-skills.git ~/ai-skills
 bash ~/ai-skills/scripts/sync-skill-links.sh --global
+```
+
+在终端菜单中用上下方向键移动, 按空格勾选 `digital-me`, `digital-me-init` 和 `llm-wiki`. 再按空格可以取消勾选. 按回车安装后启动 Claude Code:
+
+```bash
 mkdir -p ~/digital_me && cd ~/digital_me && claude
 ```
 
