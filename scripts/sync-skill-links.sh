@@ -23,7 +23,7 @@ for arg in "$@"; do
   esac
 done
 
-repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+repo_root="$(CDPATH="" cd "$(dirname "$0")/.." && pwd)"
 categories=(dev digital-me life productivity work)
 skill_names=()
 skill_sources=()
@@ -90,6 +90,44 @@ is_managed_link() {
   return 1
 }
 
+# Another copy of this repository, so running the installer here means switching to this one.
+# The installer only writes absolute global links. A copy that was moved or deleted leaves dead ones,
+# and replacing a dead link loses nothing.
+other_copy() {
+  local link_target="$1"
+  local category
+  local root
+
+  for category in "${categories[@]}"; do
+    root="${link_target%"/$category/skills/"*}"
+    if [[ "$root" != "$link_target" && "$root" = /* ]] &&
+      { [ -f "$root/scripts/sync-skill-links.sh" ] || [ ! -e "$link_target" ]; }; then
+      echo "$root"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+# Check every link before changing any, so a refusal never leaves skills split between two copies.
+for d in "${!destinations[@]}"; do
+  for i in "${!skill_names[@]}"; do
+    target="${destinations[$d]}/${skill_names[$i]}"
+
+    if [ -L "$target" ]; then
+      current="$(readlink "$target")"
+      if ! is_managed_link "$current" "${link_prefixes[$d]}" && ! other_copy "$current" >/dev/null; then
+        echo "error: refusing to replace unmanaged symlink: $target" >&2
+        exit 1
+      fi
+    elif [ -e "$target" ]; then
+      echo "error: refusing to replace existing path: $target" >&2
+      exit 1
+    fi
+  done
+done
+
 for d in "${!destinations[@]}"; do
   destination="${destinations[$d]}"
   prefix="${link_prefixes[$d]}"
@@ -100,14 +138,8 @@ for d in "${!destinations[@]}"; do
     relative_source="${skill_sources[$i]}"
     target="$destination/$skill_name"
 
-    if [ -L "$target" ]; then
-      if ! is_managed_link "$(readlink "$target")" "$prefix"; then
-        echo "error: refusing to replace unmanaged symlink: $target" >&2
-        exit 1
-      fi
-    elif [ -e "$target" ]; then
-      echo "error: refusing to replace existing path: $target" >&2
-      exit 1
+    if [ -L "$target" ] && ! is_managed_link "$(readlink "$target")" "$prefix"; then
+      echo "switching $skill_name from $(other_copy "$(readlink "$target")")"
     fi
 
     ln -sfn "$prefix/$relative_source" "$target"

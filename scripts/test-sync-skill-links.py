@@ -29,7 +29,7 @@ class SyncSkillLinksTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ai-skills-test-")
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()  # macOS temp folders sit behind a link.
         self.repo = self.root / "repo with spaces"
         self.script = self.repo / "scripts" / SOURCE_SCRIPT.name
         self.script.parent.mkdir(parents=True)
@@ -126,6 +126,44 @@ class SyncSkillLinksTests(unittest.TestCase):
             self.assertEqual(link.resolve(), self.skill.parent)
         self.assertFalse((self.codex / "AGENTS.override.md").exists())
         self.assertFalse((self.claude / "AGENTS.md").exists())
+
+    def test_links_from_another_copy_are_switched_but_foreign_links_are_kept(self):
+        other = self.root / "older copy"
+        shutil.copytree(self.repo, other)
+        links = self.claude / "skills"
+        links.mkdir(parents=True)
+        (links / "get-to-the-point").symlink_to(other / "productivity/skills/get-to-the-point")
+        self.assertIn(f"from {other}", self.run_script("--global").stdout)
+        self.assertEqual((links / "get-to-the-point").resolve(), self.skill.parent)
+        foreign = self.root / "foreign/dev/skills/example"
+        foreign.mkdir(parents=True)
+        (links / "example").unlink()
+        (links / "example").symlink_to(foreign)
+        (links / "get-to-the-point").unlink()
+        (links / "get-to-the-point").symlink_to(other / "productivity/skills/get-to-the-point")
+        refused = self.run_script("--global", success=False)
+        self.assertIn("unmanaged symlink", refused.stderr)
+        self.assertNotIn("switching", refused.stdout)
+        self.assertEqual((links / "example").resolve(), foreign)
+        # A refusal changes nothing, whichever link it meets first.
+        self.assertEqual((links / "get-to-the-point").resolve(), other / "productivity/skills/get-to-the-point")
+        (links / "example").unlink()
+        shutil.rmtree(other / "productivity")
+        (other / "scripts" / SOURCE_SCRIPT.name).unlink()  # Moved away, with the old folder still there.
+        self.run_script("--global")
+        self.assertEqual((links / "get-to-the-point").resolve(), self.skill.parent)
+
+    def test_relative_links_do_not_depend_on_the_current_folder(self):
+        mine = self.root / "dev/skills/example"
+        mine.mkdir(parents=True)
+        links = self.claude / "skills"
+        links.mkdir(parents=True)
+        (links / "example").symlink_to("../../dev/skills/example")
+        self.assertEqual((links / "example").resolve(), mine)
+        run = subprocess.run(["bash", str(self.script), "--global"], cwd=self.repo / "dev/skills", env=self.env,
+                             capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual((links / "example").resolve(), mine)
 
     def test_existing_user_content_is_preserved(self):
         original_rule = "# User instructions\n\nNo trailing newline."
