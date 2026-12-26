@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Run digital-me-init and its tools in temporary folders."""
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -16,7 +21,7 @@ import zipfile
 INIT = Path(__file__).resolve().parents[1] / "digital-me/skills/digital-me-init/scripts/init.py"
 
 
-class InitTests(unittest.TestCase):
+class Workspace(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -34,6 +39,8 @@ class InitTests(unittest.TestCase):
         return subprocess.run([sys.executable, "tools/" + name, *args], cwd=self.root, text=True, capture_output=True,
                               env={"PATH": "/usr/bin:/bin", "HOME": str(self.base), **env})
 
+
+class InitTests(Workspace):
     def export(self):
         data = self.base / "export"
         (data / "system").mkdir(parents=True)
@@ -737,6 +744,234 @@ class InitTests(unittest.TestCase):
         self.init("--start", "join")
         if not Path("/usr/bin/syncthing").exists():
             self.assertIn("syncthing", self.init("--sync").stderr)
+
+    def test_a_refused_interview_is_an_answer(self):
+        self.init("--start", "new")
+        page = self.root / "wiki/system/IDENTITY.md"
+        self.assertEqual(self.next(), "identity")
+        page.write_text(page.read_text(encoding="utf-8").replace("## 兴趣领域", "先不问, 从聊天里了解. (2026-12-26)\n\n## 兴趣领域"), encoding="utf-8")
+        self.assertEqual(self.next(), "schema")
+
+    def test_cron_for_linux_and_mac_changes_nothing_outside(self):
+        self.init("--start", "new")
+        run = {}
+        for system in ("Linux", "Darwin", "Windows"):
+            code = (f"import sys, platform, runpy; platform.system = lambda: {system!r}; "
+                    f"sys.argv = ['init.py', '--target', {str(self.root)!r}, '--cron']; runpy.run_path({str(INIT)!r}, run_name='__main__')")
+            run[system] = subprocess.run([sys.executable, "-c", code], text=True, capture_output=True,
+                                         env={"PATH": "/usr/bin:/bin", "HOME": str(self.base)})
+        self.assertIn("7 8,12,18 * * *", run["Linux"].stdout, run["Linux"].stderr)
+        self.assertIn("tools/nightly.sh", run["Linux"].stdout)
+        self.assertIn("launchctl bootstrap", run["Darwin"].stdout, run["Darwin"].stderr)
+        self.assertNotEqual(run["Windows"].returncode, 0)
+        with open(self.root / ".local/com.digital-me.radar.plist", "rb") as draft:
+            job = plistlib.load(draft)
+        self.assertEqual(job["ProgramArguments"][-1], str(self.root / "tools/radar.py"))
+        self.assertEqual(len(job["StartCalendarInterval"]), 3)
+        self.assertFalse((self.base / "Library/LaunchAgents").exists())
+
+
+CLAUDE = """#!/usr/bin/env python3
+import json, os, pathlib, sys
+home = pathlib.Path(os.environ["HOME"])
+(home / "seen.json").write_text(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd(), "env": dict(os.environ)}))
+plan = json.loads((home / "plan.json").read_text())
+print(json.dumps({"type": "system", "message": "plain text"}))
+for n, (url, code) in enumerate(plan.get("opened", [])):
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": str(n), "name": "WebFetch", "input": {"url": url}}]}}))
+    print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": str(n), "content": "x"}]}, "tool_use_result": {"code": code}}))
+print(json.dumps({"type": "result", "is_error": bool(plan.get("exit")), "result": plan.get("text", ""), "structured_output": plan.get("answer"), "total_cost_usd": 0.1}))
+sys.exit(plan.get("exit", 0))
+"""
+
+
+class Pages(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.asked.append(self.path)
+        code, body = self.server.pages.get(self.path.split("?")[0], (404, ""))
+        self.send_response(code)
+        if code == 302:
+            self.send_header("Location", body)
+        self.end_headers()
+        self.wfile.write(body.encode("utf-8"))
+
+    def log_message(self, *args):
+        pass
+
+
+class RadarTests(Workspace):
+    """The daily brief, with a stand-in for Claude and a local web server."""
+
+    def setUp(self):
+        super().setUp()
+        self.init("--start", "new")
+        self.now = datetime.now(timezone.utc)
+        self.site = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+        self.site.pages, self.site.asked = {}, []
+        threading.Thread(target=self.site.serve_forever, daemon=True).start()
+        self.addCleanup(self.site.server_close)
+        self.addCleanup(self.site.shutdown)
+        self.url = f"http://127.0.0.1:{self.site.server_port}"
+        program = self.base / ".local/bin/claude"
+        program.parent.mkdir(parents=True)
+        program.write_text(CLAUDE, encoding="utf-8")
+        program.chmod(0o755)
+        with open(self.root / "wiki/system/IDENTITY.md", "a", encoding="utf-8") as page:
+            page.write("CANARY-PRIVATE-GOAL\n")
+
+    def watch(self, topics=("AI: 编程 Agent",), people=()):
+        (self.root / "wiki/system/WATCH.md").write_text(
+            "---\ntitle: WATCH\nsummary: watch\n---\n\n<!-- - hidden -->\n## 领域\n\n" + "\n".join(f"- {t}" for t in topics)
+            + "\n\n## 关注\n\n" + "\n".join(f"- {p}" for p in people) + "\n\n## 来源\n- 本人口述, 2026-12-26\n", encoding="utf-8")
+
+    def plan(self, posts=(), news=(), opened=(), **more):
+        (self.base / "plan.json").write_text(json.dumps({"answer": {"posts": list(posts), "news": list(news)}, "opened": list(opened), **more}))
+
+    def story(self, url, days=0, **more):
+        return {"topic": "AI", "title": "T " + url[-1], "url": url, "date": f"{datetime.now() - timedelta(days=days):%Y-%m-%d}", "summary": "S", **more}
+
+    def radar(self, *args, **env):
+        return subprocess.run([sys.executable, "tools/radar.py", *args], cwd=self.root, text=True, capture_output=True,
+                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.base), **env})
+
+    def briefs(self):
+        return sorted((self.root / "wiki/system/radar").glob("*"))
+
+    def rss(self, *items):
+        return "<rss><channel>" + "".join(
+            f"<item><title>{t}</title><link>{link}</link>{f'<pubDate>{format_datetime(when)}</pubDate>' if when else ''}<description>{body}</description></item>"
+            for t, link, when, body in items) + "</channel></rss>"
+
+    def test_nothing_happens_before_interests_are_known(self):
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.watch(topics=())
+        self.assertEqual(self.radar().returncode, 0)
+        self.assertFalse((self.root / "wiki/system/radar").exists())
+        self.assertFalse((self.base / "seen.json").exists())
+
+    def test_brief_holds_only_what_can_be_traced(self):
+        hour = self.now - timedelta(hours=1)
+        self.site.pages["/feed"] = (200, self.rss(
+            ("Fresh", "https://a.com/fresh?utm_source=rss", hour, "&lt;img src=x&gt; <![CDATA[<b>bold</b> ![x](https://evil.test/x)]]>"),
+            ("Old", "https://a.com/old", self.now - timedelta(days=9), "x"), ("No date", "https://a.com/undated", None, "x"),
+            ("Future", "https://a.com/future", self.now + timedelta(days=5), "x"), ("Script", "javascript:alert(1)", hour, "x")))
+        self.site.pages["/atom"] = (200, '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Edited</title><link href="https://b.com/edited"/>'
+                                         f'<published>2020-01-01T00:00:00Z</published><updated>{hour:%Y-%m-%dT%H:%M:%SZ}</updated></entry>'
+                                         f'<entry><title>New</title><link rel="self" href="https://b.com/self"/><link rel="alternate" href="https://b.com/new"/><published>{hour:%Y-%m-%dT%H:%M:%S.12345Z}</published></entry></feed>')
+        self.site.pages["/page"] = (200, "<html><p>not a feed")
+        self.watch(people=(f"Ann | {self.url}/feed", f"Bob | {self.url}/atom", f"Cat | {self.url}/page | https://www.facebook.com/cat", f"Dan | {self.url}/gone", "Eve | https://x.com/eve"))
+        good, unopened, stale, failed = "https://n.com/1", "https://n.com/2", "https://n.com/3", "https://n.com/4"
+        self.plan(posts=[{"id": 0, "summary": "好 <img src=x> ![p](https://evil.test/p) [[IDENTITY]]\n- 假的"}, {"id": 1, "summary": "第二条"}, {"id": 1, "summary": "重复"}, {"id": 99, "summary": "编的"}],
+                  news=[self.story(good), self.story(good), self.story(unopened), self.story(stale, days=30), self.story(failed),
+                        self.story("https://www.facebook.com/5"), self.story("https://n.com/6", date="昨天")],
+                  opened=[(good, 200), (stale, 200), (failed, 403), ("https://www.facebook.com/5", 200), ("https://n.com/6", 200)])
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        text = self.briefs()[-1].read_text(encoding="utf-8")
+        self.assertIn("https://a.com/fresh)", text)
+        self.assertIn("https://b.com/new)", text)
+        self.assertIn(good, text)
+        for absent in ("old", "undated", "future", "javascript", "edited", "b.com/self", unopened, stale, failed, "facebook.com/5", "n.com/6", "evil.test", "<img", "[[", "\n- 假的", "编的", "重复"):
+            self.assertNotIn(absent, text)
+        self.assertEqual(text.count(good + ")"), 1)
+        self.assertNotIn("]()", text)
+        for reason in ("不是 RSS 或 Atom: Cat", "HTTP 404"):
+            self.assertIn(reason, text)
+        self.assertIn("没有核实", text)
+        self.assertIn("今天已经整理过", self.radar().stdout)
+
+    def test_the_web_reader_sees_only_the_watch_list(self):
+        self.watch()
+        self.plan()
+        run = self.radar(CLAUDECODE="1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        seen = json.loads((self.base / "seen.json").read_text())
+        self.assertNotIn("CANARY", json.dumps(seen))
+        self.assertNotIn(str(self.root), seen["stdin"] + " ".join(seen["argv"]) + seen["cwd"])
+        self.assertNotIn("hidden", seen["stdin"])
+        self.assertEqual(list(Path(seen["cwd"]).iterdir()), [])
+        self.assertNotIn("CLAUDECODE", seen["env"])
+        self.assertTrue(seen["env"]["USER"])
+        argv = seen["argv"]
+        for flag in ("--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "WebSearch,WebFetch")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        for blocked in ("*.x.com", "*.facebook.com", "x.com", "*.1", "localhost"):
+            self.assertIn(f"WebFetch(domain:{blocked})", argv)
+        self.assertIn("没有值得看的新内容", self.briefs()[-1].read_text(encoding="utf-8"))
+
+    def test_failed_run_writes_nothing_and_can_be_repeated(self):
+        self.watch()
+        for broken in ({"exit": 1, "text": "Not logged in"}, {"answer": None}):
+            self.plan(**broken) if "answer" not in broken else (self.base / "plan.json").write_text(json.dumps(broken))
+            run = self.radar()
+            self.assertNotEqual(run.returncode, 0)
+            self.assertFalse(self.briefs())
+        self.plan()
+        self.assertEqual(self.radar().returncode, 0)
+        self.assertEqual(len(self.briefs()), 1)
+
+    def test_next_day_starts_where_the_last_brief_ended(self):
+        folder = self.root / "wiki/system/radar"
+        folder.mkdir()
+        before = self.now - timedelta(hours=30)
+        (folder / f"{datetime.now() - timedelta(days=1):%Y-%m-%d}.md").write_text(
+            f"---\ntitle: t\nsummary: 1 条\nscanned: {before:%Y-%m-%dT%H:%M:%SZ}\n---\n- **旧闻** (d): s [原文](https://a.com/told)\n", encoding="utf-8")
+        self.site.pages["/feed"] = (200, self.rss(("Told", "https://a.com/told", before + timedelta(hours=2), "x"), ("Before", "https://a.com/before", before - timedelta(hours=2), "x"),
+                                                  ("After", "https://a.com/after", before + timedelta(hours=1), "x")))
+        self.watch(people=(f"Ann | {self.url}/feed",))
+        self.plan(news=[self.story("https://a.com/told")], opened=[("https://a.com/told", 200)])
+        self.assertEqual(self.radar().returncode, 0)
+        prompt = json.loads((self.base / "seen.json").read_text())["stdin"]
+        self.assertIn("After", prompt)
+        self.assertNotIn("Before", prompt)
+        self.assertNotIn("Told", prompt)
+        self.assertIn("旧闻", prompt)
+        self.assertNotIn("a.com/told", self.briefs()[-1].read_text(encoding="utf-8"))
+
+    def test_excluded_sources_do_not_start_a_brief(self):
+        self.watch(topics=(), people=("A | https://x.com/a", "B | https://www.facebook.com/b", "C | https://twitter.com/c"))
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(self.briefs())
+        self.assertFalse((self.base / "seen.json").exists())
+
+    def test_excluded_redirects_and_feed_links_are_skipped(self):
+        self.site.pages["/redirect"] = (302, "https://www.facebook.com/page")
+        self.site.pages["/feed"] = (200, self.rss(("Skip", "https://x.com/person/status/1", self.now - timedelta(hours=1), "post")))
+        self.watch(people=(f"A | {self.url}/redirect", f"B | {self.url}/feed"))
+        run = self.radar("--sources")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.site.asked, ["/redirect", "/feed"])
+        self.assertIn("不支持此订阅来源", run.stdout)
+        self.assertIn("B: 0 条", run.stdout)
+        self.assertFalse(self.briefs())
+
+    def test_briefs_are_not_pages(self):
+        folder = self.root / "wiki/system/radar"
+        folder.mkdir()
+        pages = json.loads(self.init("--status").stdout)["pages"]
+        (folder / f"{datetime.now() - timedelta(days=5):%Y-%m-%d}.md").write_text("---\ntitle: t\nsummary: 2 条\n---\nzebra news\n", encoding="utf-8")
+        status = json.loads(self.init("--status").stdout)
+        self.assertEqual((status["pages"], status["last_brief"]), (pages, f"{datetime.now() - timedelta(days=5):%Y-%m-%d}"))
+        shown = self.tool("notes.py", "list").stdout
+        self.assertIn("已经 5 天没有更新", shown)
+        self.assertIn("没有核实", self.tool("notes.py", "search", "zebra").stdout)
+        self.assertIn(f"共 {pages} 页, 0 个问题", self.tool("notes.py", "check").stdout)
+
+    def test_nightly_stays_offline(self):
+        self.plan()
+        run = subprocess.run(["bash", str(self.root / "tools/nightly.sh")], cwd=self.root, text=True, capture_output=True,
+                             env={"PATH": "/usr/bin:/bin", "HOME": str(self.base)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        argv = json.loads((self.base / "seen.json").read_text())["argv"]
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
+        self.assertNotIn("Web", argv[argv.index("--tools") + 1])
+        self.assertIn("# LLM Wiki", argv[argv.index("--append-system-prompt") + 1])
+        for rule in ("WebFetch", "WebSearch", "Edit(./**/system/IDENTITY.md)", "Edit(./**/system/WATCH.md)", "Read(./**/system/radar/**)"):
+            self.assertIn(rule, argv)
 
 
 if __name__ == "__main__":

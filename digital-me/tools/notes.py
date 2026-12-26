@@ -23,9 +23,10 @@ from urllib.parse import unquote
 
 sys.dont_write_bytecode = True
 
-SYSTEM = ("IDENTITY", "SCHEMA", "NOTEBOOK", "REVIEW")
+SYSTEM = ("IDENTITY", "SCHEMA", "NOTEBOOK", "WATCH", "REVIEW")
 RAW = ("sources", "inbox")
 LOG = Path("system/log")
+RADAR = Path("system/radar")  # Daily briefs from the web. Unverified, so never counted as pages.
 ENTRY = re.compile(r"^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} .+$", re.M)
 TEXT = (".md", ".txt")
 CONFLICT = ".sync-conflict-"
@@ -78,8 +79,18 @@ def is_log(path):
     return path.parts[:2] == LOG.parts
 
 
+def is_radar(path):
+    return path.parts[:2] == RADAR.parts
+
+
 def is_page(path):
-    return path.suffix == ".md" and path.parts[0] not in RAW and not is_log(path) and CONFLICT not in path.name
+    return (path.suffix == ".md" and path.parts[0] not in RAW and not is_log(path) and not is_radar(path)
+            and CONFLICT not in path.name)
+
+
+def briefs(base):
+    """Daily briefs, oldest first."""
+    return sorted((base / RADAR).glob("????-??-??.md"))
 
 
 def read(path):
@@ -138,6 +149,12 @@ def listing(base, name, recent=7):
         waiting = []
     if waiting:
         out += [f"\n## 等用户处理的事, 共 {len(waiting)} 条, 相关时顺便问", *(line[:120] for line in waiting[:5])]
+    if briefs(base):
+        last = briefs(base)[-1]
+        days = (datetime.now() - datetime.strptime(last.stem, "%Y-%m-%d")).days
+        late = f". 已经 {days} 天没有更新, 请用户检查定时任务" if days > 2 else ""
+        out += ["\n## 每日动态, 来自网上, 没有核实",
+                f"- {name}/{last.relative_to(base).as_posix()} | {last.stem}: {header(read(last)).get('summary', '')}{late}"]
     recorded = []
     for path in (p for p in every if is_log(p) and CONFLICT not in p.name):
         try:
@@ -159,7 +176,7 @@ def search(base, name, words):
     words = list(dict.fromkeys(w.lower() for w in words if w.strip()))
     if not words:
         raise SystemExit("请给出关键词")
-    hits, closed = {"Wiki 页面": [], "原件": []}, []
+    hits, closed = {"Wiki 页面": [], "原件": [], "每日动态 (来自网上, 没有核实)": []}, []
     for path in files(base):
         if path.suffix.lower() not in TEXT or is_log(path):
             continue
@@ -174,10 +191,13 @@ def search(base, name, words):
             matched = sum(w in whole for w in words)
             # Show the lines that carry the most of the asked words.
             best = sorted(found, key=lambda f: -sum(w in f[1].lower() for w in words))[:4]
-            hits["Wiki 页面" if is_page(path) else "原件"].append((-matched, -len(found), path.as_posix(), sorted(best)))
+            kind = "Wiki 页面" if is_page(path) else "每日动态 (来自网上, 没有核实)" if is_radar(path) else "原件"
+            hits[kind].append((-matched, -len(found), path.as_posix(), sorted(best)))
     out = []
-    for kind, limit in (("Wiki 页面", 5), ("原件", 8)):
+    for kind, limit in zip(hits, (5, 8, 3)):
         ranked = sorted(hits[kind])
+        if not ranked and kind.startswith("每日"):
+            continue
         out.append(f"## {kind}, 命中 {len(ranked)} 份" + (f", 列出最相关的 {limit} 份" if len(ranked) > limit else ""))
         for matched, _, path, best in ranked[:limit]:
             out.append(f"\n{name}/{path} (命中 {-matched}/{len(words)} 个词)")

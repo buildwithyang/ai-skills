@@ -22,8 +22,13 @@ if [ "$(date +%u)" = 7 ]; then extra="$extra 今天是周日, 最后再按 llm-w
 limit=()
 if command -v timeout >/dev/null; then limit=(timeout 30m); fi
 # Unattended runs read untrusted files, so the rules, SCHEMA and tools themselves are off limits.
+# They also stay offline, so nothing they read can send the private Wiki away. The user's own settings may allow
+# commands that go online, so those are left out, and the Skills come in as text instead.
+skills="$(cd -P tools/.. && cat skills/llm-wiki/SKILL.md skills/digital-me/SKILL.md)"
 # conversations.py ignores chats that start with this marker.
-${limit[@]+"${limit[@]}"} claude -p "[DM-DIGEST] 先读 AGENTS.md. 用 llm-wiki 整理 inbox 和新增对话, 对话没有启用就跳过, 不要启用. 再用 digital-me 回顾, 找出最多 3 件值得关注的变化, 没有就不写. 现在无人值守, 这些变化和需要用户判断的事都写进 REVIEW, 不要执行. inbox 里的凭据在快照里已遮盖, 原文件先不动. 最后写简报: 改了哪些页面, 哪些没有成功.$extra" \
+${limit[@]+"${limit[@]}"} claude -p "[DM-DIGEST] 先读 AGENTS.md. 按 llm-wiki 整理 inbox 和新增对话, 对话没有启用就跳过, 不要启用. 再按 digital-me 回顾, 找出最多 3 件值得关注的变化, 没有就不写. 现在无人值守, 这些变化和需要用户判断的事都写进 REVIEW, 不要执行. 对话里用户说到的身份, 兴趣和目标也写进 REVIEW, 等用户确认. 不读 system/radar/. inbox 里的凭据在快照里已遮盖, 原文件先不动. 最后写简报: 改了哪些页面, 哪些没有成功.$extra" \
+  --append-system-prompt "$skills" --setting-sources project --strict-mcp-config --tools "Read,Edit,Write,Glob,Grep,Bash" \
   --permission-mode acceptEdits \
   --disallowedTools "Edit(./AGENTS.md)" "Edit(./CLAUDE.md)" "Edit(./config.yaml)" "Edit(./.claude/**)" "Edit(./.local/**)" "Edit(./tools/**)" "Edit(./code/**)" "Edit(./**/system/SCHEMA.md)" \
-  --allowedTools "Skill" "Bash(python3 tools/notes.py *)" "Bash(python3 tools/conversations.py *)" </dev/null
+    "Edit(./**/system/IDENTITY.md)" "Edit(./**/system/WATCH.md)" "Edit(./**/system/radar/**)" "Read(./**/system/radar/**)" WebSearch WebFetch \
+  --allowedTools "Bash(python3 tools/notes.py *)" "Bash(python3 tools/conversations.py *)" </dev/null

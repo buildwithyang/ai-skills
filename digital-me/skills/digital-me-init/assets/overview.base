@@ -21,6 +21,7 @@ views:
             - file.inFolder("sources")
             - file.inFolder("inbox")
             - file.inFolder("system/log")
+            - file.inFolder("system/radar")
             - file.name.contains("sync-conflict")
     groupBy:
       property: file.folder
@@ -43,6 +44,7 @@ views:
         - not:
             - file.inFolder("sources")
             - file.inFolder("system/log")
+            - file.inFolder("system/radar")
             - file.name.contains("sync-conflict")
     order:
       - formula.page
@@ -50,6 +52,18 @@ views:
       - file.mtime
     sort:
       - property: file.mtime
+        direction: DESC
+    limit: 30
+  - type: table
+    name: 每日动态
+    filters:
+      and:
+        - file.inFolder("system/radar")
+    order:
+      - formula.page
+      - summary
+    sort:
+      - property: file.name
         direction: DESC
     limit: 30
   - type: table
