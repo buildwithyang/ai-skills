@@ -8,6 +8,7 @@
 
 1. 优先处理 precondition, terminal, rejected, invalid 和 unsupported cases, 然后立即 return 或 raise.
 2. `Long Function` 和 `Complicated Conditional` 触发 design review, 但不自动构成 violation.
+3. 优先保证代码可读性, 让读者能直接理解代码意图.
 
 ## Directory Naming
 
