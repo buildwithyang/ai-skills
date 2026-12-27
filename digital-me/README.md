@@ -72,8 +72,8 @@ python3 ~/ai-skills/digital-me/skills/digital-me-init/scripts/init.py --target ~
 
 Agent 知道你的兴趣领域后, 可以每天读关注的人的博客和邮件通讯的公开订阅源, 加上行业新闻, 写一页短报. 每条都有日期和原文链接. 对 Agent 说 "帮我设置每日动态" 开始, 详见[使用说明](./skills/digital-me-init/references/radar.md).
 
-- 上网的 Agent 只拿到 WATCH 里的公开话题和名单, 读不到其他页面. 但 Claude Code 会把你的账号邮箱放进它的上下文.
-- 需要 Claude Code. Linux 和 Mac 都能定时运行.
+- 上网的 Agent 只拿到 WATCH 里的公开话题和名单, 读不到其他页面. 但 Claude Code 会把你的账号邮箱和用户目录名放进它的上下文.
+- 需要 Claude Code. Linux 和 Mac 都能定时运行. 不读 X 和 Facebook 等社交网站.
 
 ## 用 Obsidian 查看
 

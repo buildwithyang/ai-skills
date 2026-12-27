@@ -1,6 +1,6 @@
 ---
 title: "IDENTITY"
-summary: "涉及我的背景, 长期目标或协作偏好时读."
+summary: "涉及我的背景, 兴趣, 目标或协作偏好时读."
 ---
 
 # Identity

@@ -27,6 +27,8 @@ SYSTEM = ("IDENTITY", "SCHEMA", "NOTEBOOK", "WATCH", "REVIEW")
 RAW = ("sources", "inbox")
 LOG = Path("system/log")
 RADAR = Path("system/radar")  # Daily briefs from the web. Unverified, so never counted as pages.
+UNATTENDED = bool(os.environ.get("DIGITAL_ME_UNATTENDED"))  # Set for the nightly agent.
+OBEYED = ("claude.md", "claude.local.md", "agents.md", "agents.override.md")  # Agents follow these on their own.
 ENTRY = re.compile(r"^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} .+$", re.M)
 TEXT = (".md", ".txt")
 CONFLICT = ".sync-conflict-"
@@ -67,12 +69,16 @@ def wiki(root):
 
 
 def files(base, onerror=None):
-    """Every visible file. Hidden folders hold sync versions and editor state."""
+    """Every visible file. Hidden folders hold sync versions and editor state.
+
+    The nightly agent sees neither the unchecked briefs nor links, which can lead out of the Wiki.
+    """
     for folder, folders, names in os.walk(base, onerror=onerror):
         folders[:] = sorted(n for n in folders if not n.startswith("."))
         for name in sorted(names):
-            if not name.startswith("."):
-                yield Path(folder, name).relative_to(base)
+            path = Path(folder, name)
+            if not name.startswith(".") and not (UNATTENDED and (path.is_symlink() or is_radar(path.relative_to(base)))):
+                yield path.relative_to(base)
 
 
 def is_log(path):
@@ -88,9 +94,9 @@ def is_page(path):
             and CONFLICT not in path.name)
 
 
-def briefs(base):
+def briefs(base, until="9999"):
     """Daily briefs, oldest first."""
-    return sorted((base / RADAR).glob("????-??-??.md"))
+    return sorted(p for p in (base / RADAR).glob("*.md") if re.fullmatch(r"\d{4}-\d\d-\d\d", p.stem) and p.stem <= until)
 
 
 def read(path):
@@ -149,12 +155,14 @@ def listing(base, name, recent=7):
         waiting = []
     if waiting:
         out += [f"\n## 等用户处理的事, 共 {len(waiting)} 条, 相关时顺便问", *(line[:120] for line in waiting[:5])]
-    if briefs(base):
-        last = briefs(base)[-1]
-        days = (datetime.now() - datetime.strptime(last.stem, "%Y-%m-%d")).days
-        late = f". 已经 {days} 天没有更新, 请用户检查定时任务" if days > 2 else ""
-        out += ["\n## 每日动态, 来自网上, 没有核实",
-                f"- {name}/{last.relative_to(base).as_posix()} | {last.stem}: {header(read(last)).get('summary', '')}{late}"]
+    for last in [] if UNATTENDED else briefs(base, f"{datetime.now():%Y-%m-%d}")[-1:]:
+        try:
+            about, days = header(read(last)).get("summary", ""), (datetime.now() - datetime.fromisoformat(last.stem)).days
+        except (OSError, ValueError) as error:
+            about, days = f"读不了, {getattr(error, 'strerror', error)}", 0
+        if days > 2 and (base / "system/WATCH.md").exists():
+            about += f". 已经 {days} 天没有更新, 请用户检查定时任务"
+        out += ["\n## 每日动态, 来自网上, 没有核实", f"- {name}/{last.relative_to(base).as_posix()} | {last.stem}: {about}"]
     recorded = []
     for path in (p for p in every if is_log(p) and CONFLICT not in p.name):
         try:
@@ -166,7 +174,7 @@ def listing(base, name, recent=7):
     clashes = [p for p in every if CONFLICT in p.name]
     if clashes:
         out += ["\n## 同步冲突, 先合并再改这些页面", *(f"- {name}/{p.as_posix()}" for p in clashes)]
-    if session():
+    if session() and not UNATTENDED:  # At night the source is the chat it reads, not its own.
         out += ["\n## 本次会话来源, 写入时原样抄到 \"来源\" 一节", session()]
     return "\n".join(out)
 
@@ -228,6 +236,8 @@ def check(base, name):
         if CONFLICT in path.name:
             urgent.append(f"{shown}: 同步冲突, 先合并进原页, 用户同意后再删")
             continue
+        if path.name.lower() in OBEYED:
+            urgent.append(f"{shown}: 给 Agent 的规则文件, 读旁边的文件时会自动生效, 请用户删除或改名")
         if path.suffix.lower() == ".pdf" and path.with_name(path.name + ".txt") not in present:
             scans.append(shown)
         if path.suffix.lower() not in TEXT:
@@ -274,17 +284,33 @@ def check(base, name):
 
 
 def archive(root, base, name, item):
-    """Move one inbox item to sources/ without ever replacing an original."""
-    source = Path(item).expanduser()
-    source = (root / source).absolute()
-    if source.is_symlink() or not source.is_file() or (base / "inbox").resolve() not in source.resolve().parents:
-        raise SystemExit(f"只能归档 {name}/inbox/ 里的文件")
-    target = base / "sources" / source.name
-    if target.exists():
-        raise SystemExit(f"{name}/sources/{source.name} 已存在, 内容不同就先改名再归档")
-    target.parent.mkdir(exist_ok=True)
-    source.rename(target)
-    return f"{name}/sources/{source.name}"
+    """Move one inbox file or folder to sources/ without ever replacing an original."""
+    inbox = (base / "inbox").resolve()
+    source = Path(os.path.abspath(root / Path(item).expanduser()))
+    if source.is_symlink() or not (source.is_file() or source.is_dir()) or inbox not in source.resolve().parents:
+        raise SystemExit(f"只能归档 {name}/inbox/ 里的文件或文件夹")
+    inner = [source, *(source.rglob("*") if source.is_dir() else ())]
+    # No tool looks into hidden files, and a repository must not lose a part.
+    if (any(p.is_symlink() or p.name.lower() in OBEYED or (p.name.startswith(".") and p.name != ".DS_Store") for p in inner)
+            or any((p / ".git").exists() for p in source.resolve().parents if inbox in p.parents)):
+        raise SystemExit("这里有代码仓库, 链接, 隐藏文件或给 Agent 的规则文件, 没有归档, 请用户决定怎么处理")
+    if source.name.lower().endswith(".pdf.txt") and source.with_suffix("").exists():
+        raise SystemExit("先归档旁边的 PDF, 提取的文字要和它同名")
+    if UNATTENDED and any(p.is_file() and p.suffix.lower() in TEXT and SECRET.search(read(p)) for p in inner):
+        raise SystemExit("里面可能有明文凭据, 没有归档. 写进 REVIEW, 用户同意遮盖后再归档")  # Copies of originals are kept for good.
+    # A folder keeps its place, because the notes and attachments inside refer to each other.
+    kept = source.resolve().relative_to(inbox) if source.is_dir() else Path(source.name)
+    target, count = base / "sources" / kept, 1
+    # Nobody is there to pick another name. The text of a PDF is found by name, so those wait for the user.
+    while UNATTENDED and ".pdf" not in source.name.lower() and os.path.lexists(target):
+        count += 1
+        kept = kept.with_name(f"{source.stem}-{count}{source.suffix}")
+        target = base / "sources" / kept
+    if os.path.lexists(target):
+        raise SystemExit(f"{name}/sources/{kept.as_posix()} 已存在, 内容不同就先改名再归档")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(source, target)  # sources/ may be on another disk.
+    return f"{name}/sources/{kept.as_posix()}"
 
 
 def keep_originals(base, originals, folder, stamp, miss):
@@ -441,7 +467,7 @@ def main():
     sub.add_parser("list", help="按目录列出全部页面, 从这里开始")
     sub.add_parser("search", help="搜全部页面和原件, 多给几种说法").add_argument("words", nargs="+")
     sub.add_parser("check", help="检查断链, 缺来源, 同步冲突和明文凭据")
-    sub.add_parser("file", help="把 inbox 里整理完的文件归档到 sources").add_argument("item")
+    sub.add_parser("file", help="把 inbox 里整理完的文件或整个文件夹归档到 sources").add_argument("item")
     sub.add_parser("snapshot", help=f"在 .local/snapshots 存一份页面快照, 保留最近 {KEEP_SNAPSHOTS} 天, 原件只存一份, 只增不删")
     log = sub.add_parser("log", help="记一条整理记录, 每台机器每月一个文件")
     log.add_argument("kind", choices=("ingest", "lint"))

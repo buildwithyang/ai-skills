@@ -2,7 +2,9 @@
 
 目标: 用户每天花两分钟, 就知道自己关心的领域里有什么值得看.
 
-`tools/radar.py` 按 `wiki/system/WATCH.md` 读关注的人的新内容, 搜行业新闻, 每天写一页 `wiki/system/radar/<日期>.md`. 没有 WATCH 时自动跳过, 所以定时任务可以先装, 以后从聊天里知道了兴趣再写 WATCH.
+`tools/radar.py` 按 `wiki/system/WATCH.md` 读关注的人的新内容, 搜行业新闻, 每天写一页 `wiki/system/radar/<日期>.md`. 没有 WATCH 时自动跳过.
+
+已有的工作区先运行 `init.py --target ~/digital_me --status`. `rules` 不是 `current` 时, 按 [保护数据](../SKILL.md#保护数据) 补上缺的规则.
 
 ## 关注名单
 
@@ -34,10 +36,12 @@ summary: "每天扫描哪些领域和人. 改关注内容时读."
 
 ## 先告诉用户
 
-- 需要 Claude Code, 每次约用 0.3 美元的额度. 内容没有核实, 重要的先看原文.
+- 需要 Claude Code, 每次约用 0.3 到 0.6 美元的额度, 最多 2 美元. 内容没有核实, 重要的先看原文.
+- 不读 X, Facebook, Instagram 和 Threads. 只发在那里的内容, 有新闻报道时才看得到.
+- 不想要了: 删掉定时任务和 WATCH, 在 IDENTITY 的协作偏好记一行不要每日动态. 已经写好的可以留着.
 
 ## 定时
 
-只在一台机器上启用. 运行 `init.py --target ~/digital_me --cron`, 经用户同意后按提示设置. Linux 和 Mac 都可以, Mac 睡眠时错过的会在醒来后补上. 定时任务自己写出第一页才算设好, 手动跑通不算.
+只在一台机器上启用. 运行 `init.py --target ~/digital_me --cron`, 经用户同意后按提示设置. 定时任务自己写出一页才算设好, 手动跑通不算. 停了几天的话, 最多补最近 3 天.
 
 第一页出来后, 问用户太长还是太短, 想多看和少看什么, 据此改 WATCH.

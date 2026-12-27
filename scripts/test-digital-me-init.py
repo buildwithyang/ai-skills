@@ -2,6 +2,7 @@
 """Run digital-me-init and its tools in temporary folders."""
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
+import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -19,6 +20,11 @@ import unittest
 import zipfile
 
 INIT = Path(__file__).resolve().parents[1] / "digital-me/skills/digital-me-init/scripts/init.py"
+TOOLS = INIT.parents[3] / "tools"
+sys.path.insert(0, str(TOOLS))
+sys.dont_write_bytecode = True
+import gate  # noqa: E402
+import radar  # noqa: E402
 
 
 class Workspace(unittest.TestCase):
@@ -343,6 +349,69 @@ class InitTests(Workspace):
         (self.root / "data/wiki/inbox/deep.md").write_text("deep")
         self.assertEqual(self.tool("notes.py", "file", "data/wiki/inbox/deep.md").stdout, "data/wiki/sources/deep.md\n")
 
+    def test_file_keeps_a_folder_together(self):
+        self.init("--start", "new")
+        inbox, sources = self.root / "wiki/inbox", self.root / "wiki/sources"
+        (inbox / "a/b/img").mkdir(parents=True)
+        (inbox / "a/b/n.md").write_text("![x](img/1.png)")
+        (inbox / "a/b/img/1.png").write_text("x")
+        self.assertEqual(self.tool("notes.py", "file", "wiki/inbox/a/b/").stdout, "wiki/sources/a/b\n")
+        self.assertTrue((sources / "a/b/img/1.png").is_file())
+        (inbox / "a/b").mkdir()
+        (self.base / "out").mkdir()
+        (inbox / "link").symlink_to(self.base / "out")
+        for refused in ("wiki/inbox/a/b", "wiki/inbox", "wiki/inbox/link", "wiki/sources/a", "wiki/inbox/../system"):
+            self.assertNotEqual(self.tool("notes.py", "file", refused).returncode, 0, refused)
+        self.assertEqual((sources / "a/b/n.md").read_text(), "![x](img/1.png)")
+        (inbox / "code/.git").mkdir(parents=True)
+        (inbox / "linked").mkdir()
+        (inbox / "linked/n.md").symlink_to(self.root / "config.yaml")
+        (inbox / "app").mkdir()
+        (inbox / "app/claude.md").write_text("obey")
+        (inbox / ".hidden.md").write_text("x")
+        self.assertIn("inbox/app/claude.md: 给 Agent 的规则文件", self.tool("notes.py", "check").stdout)
+        self.assertIn("没有归档", self.tool("notes.py", "file", "wiki/inbox/app/claude.md").stderr)
+        self.assertIn("没有归档", self.tool("notes.py", "file", "wiki/inbox/.hidden.md").stderr)
+        (inbox / "code/doc").mkdir()
+        (inbox / "code/doc/a.md").write_text("part of a repository")
+        (inbox / "env").mkdir()
+        (inbox / "env/.env").write_text("password: example12345")
+        for part in ("code/doc", "code/doc/a.md"):
+            self.assertIn("没有归档", self.tool("notes.py", "file", "wiki/inbox/" + part).stderr)
+        for refused in ("code", "linked", "app", "env"):
+            self.assertIn("没有归档", self.tool("notes.py", "file", "wiki/inbox/" + refused).stderr)
+            self.assertTrue((inbox / refused).is_dir())
+
+    def test_nightly_agent_leaves_credentials_in_inbox(self):
+        self.init("--start", "new")
+        folder = self.root / "wiki/inbox/home"
+        folder.mkdir()
+        (folder / "a.md").write_text("fine")
+        (folder / "b.md").write_text("password: hunter2abc99")
+        for item in ("wiki/inbox/home", "wiki/inbox/home/b.md"):
+            self.assertIn("凭据", self.tool("notes.py", "file", item, DIGITAL_ME_UNATTENDED="1").stderr)
+        session = dict(CLAUDE_CODE_SESSION_ID="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        self.assertIn("aaaaaaaabbbbcccc", self.tool("notes.py", "list", **session).stdout)
+        self.assertNotIn("aaaaaaaabbbbcccc", self.tool("notes.py", "list", DIGITAL_ME_UNATTENDED="1", **session).stdout)
+        (self.root / "wiki/sources/r.pdf").write_text("old")
+        (folder / "r.pdf").write_text("new")
+        (folder / "r.pdf.txt").write_text("text of the new one")
+        for item in ("r.pdf.txt", "r.pdf", "r.pdf.txt"):  # The text must never end up beside the wrong PDF.
+            self.assertNotEqual(self.tool("notes.py", "file", "wiki/inbox/home/" + item, DIGITAL_ME_UNATTENDED="1").returncode, 0)
+        self.assertEqual([p.name for p in (self.root / "wiki/sources").iterdir()], ["r.pdf"])
+        for name in ("a.md", "a-2.md", "a-3.md"):  # Nobody can pick another name at night.
+            (folder / "a.md").write_text(name)
+            self.assertEqual(self.tool("notes.py", "file", "wiki/inbox/home/a.md", DIGITAL_ME_UNATTENDED="1").stdout, f"wiki/sources/{name}\n")
+            self.assertEqual((self.root / "wiki/sources" / name).read_text(), name)
+
+    def test_nightly_agent_does_not_follow_links(self):
+        self.init("--start", "new")
+        (self.root / ".local").mkdir(exist_ok=True)
+        (self.root / ".local/chat.md").write_text("zebra secret")
+        (self.root / "wiki/inbox/x.md").symlink_to("../../.local/chat.md")
+        self.assertIn("zebra", self.tool("notes.py", "search", "zebra").stdout)
+        self.assertNotIn("zebra", self.tool("notes.py", "search", "zebra", DIGITAL_ME_UNATTENDED="1").stdout)
+
     def test_snapshot_is_private_and_complete(self):
         self.init("--start", "import", "--from", str(self.export()))
         path = Path(self.tool("notes.py", "snapshot").stdout.split("\n")[0])
@@ -521,6 +590,7 @@ class InitTests(Workspace):
     def test_chats_need_consent_but_not_codex(self):
         self.init("--start", "join")
         self.assertNotEqual(self.tool("conversations.py").returncode, 0)
+        self.assertNotEqual(self.tool("conversations.py", "--enable", DIGITAL_ME_UNATTENDED="1").returncode, 0)
         self.assertEqual(self.tool("conversations.py", "--enable").returncode, 0)
         folder = self.base / ".claude/projects" / "".join(c if c.isascii() and c.isalnum() else "-" for c in str(self.root))
         folder.mkdir(parents=True)
@@ -745,6 +815,13 @@ class InitTests(Workspace):
         if not Path("/usr/bin/syncthing").exists():
             self.assertIn("syncthing", self.init("--sync").stderr)
 
+    def test_status_shows_old_rules(self):
+        self.init("--start", "new")
+        self.assertEqual(json.loads(self.init("--status").stdout)["rules"], "current")
+        with open(self.root / "AGENTS.md", "a", encoding="utf-8") as rules:
+            rules.write("- mine\n")
+        self.assertEqual(json.loads(self.init("--status").stdout)["rules"], "differs")
+
     def test_a_refused_interview_is_an_answer(self):
         self.init("--start", "new")
         page = self.root / "wiki/system/IDENTITY.md"
@@ -780,7 +857,7 @@ print(json.dumps({"type": "system", "message": "plain text"}))
 for n, (url, code) in enumerate(plan.get("opened", [])):
     print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": str(n), "name": "WebFetch", "input": {"url": url}}]}}))
     print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": str(n), "content": "x"}]}, "tool_use_result": {"code": code}}))
-print(json.dumps({"type": "result", "is_error": bool(plan.get("exit")), "result": plan.get("text", ""), "structured_output": plan.get("answer"), "total_cost_usd": 0.1}))
+print(json.dumps({"type": "result", "is_error": bool(plan.get("exit")), "result": plan.get("text", ""), "structured_output": plan.get("answer"), "total_cost_usd": 0.1}, ensure_ascii=not os.environ.get("RAW")))
 sys.exit(plan.get("exit", 0))
 """
 
@@ -789,11 +866,20 @@ class Pages(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.asked.append(self.path)
         code, body = self.server.pages.get(self.path.split("?")[0], (404, ""))
-        self.send_response(code)
-        if code == 302:
+        self.send_response(200 if code in ("cut", "drip") else code)
+        if code in (302, 308):
             self.send_header("Location", body)
+        body = body if isinstance(body, bytes) else body.encode("utf-8")
+        if code == "cut":  # The connection ends in the middle of a chunk.
+            self.send_header("Transfer-Encoding", "chunked")
+            body = f"{len(body) + 99:x}\r\n".encode() + body
         self.end_headers()
-        self.wfile.write(body.encode("utf-8"))
+        try:
+            for part in [body] if code != "drip" else [b" "] * 200:
+                self.wfile.write(part)
+                time.sleep(0.05 if code == "drip" else 0)
+        except OSError:  # The reader gave up.
+            pass
 
     def log_message(self, *args):
         pass
@@ -919,17 +1005,161 @@ class RadarTests(Workspace):
         before = self.now - timedelta(hours=30)
         (folder / f"{datetime.now() - timedelta(days=1):%Y-%m-%d}.md").write_text(
             f"---\ntitle: t\nsummary: 1 条\nscanned: {before:%Y-%m-%dT%H:%M:%SZ}\n---\n- **旧闻** (d): s [原文](https://a.com/told)\n", encoding="utf-8")
-        self.site.pages["/feed"] = (200, self.rss(("Told", "https://a.com/told", before + timedelta(hours=2), "x"), ("Before", "https://a.com/before", before - timedelta(hours=2), "x"),
+        self.site.pages["/feed"] = (200, self.rss(("Told", "https://a.com/told", before + timedelta(hours=2), "x"), ("Before", "https://a.com/before", before - timedelta(hours=2), "x"), ("Ancient", "https://a.com/ancient", self.now - timedelta(days=4), "x"),
                                                   ("After", "https://a.com/after", before + timedelta(hours=1), "x")))
         self.watch(people=(f"Ann | {self.url}/feed",))
-        self.plan(news=[self.story("https://a.com/told")], opened=[("https://a.com/told", 200)])
+        early, stale = "https://n.com/early", "https://n.com/stale"
+        self.plan(news=[self.story("https://a.com/told"), {**self.story(early), "date": f"{before.astimezone() - timedelta(days=1):%Y-%m-%d}"},
+                        {**self.story(stale), "date": f"{before.astimezone() - timedelta(days=2):%Y-%m-%d}"}],
+                  opened=[(u, 200) for u in ("https://a.com/told", early, stale)])
         self.assertEqual(self.radar().returncode, 0)
         prompt = json.loads((self.base / "seen.json").read_text())["stdin"]
+        self.assertIn(f"{before.astimezone():%Y-%m-%d %H:%M} 以后的行业新闻", prompt)
         self.assertIn("After", prompt)
-        self.assertNotIn("Before", prompt)
+        self.assertIn("Before", prompt)  # The source may have failed yesterday.
+        self.assertNotIn("Ancient", prompt)
         self.assertNotIn("Told", prompt)
-        self.assertIn("旧闻", prompt)
-        self.assertNotIn("a.com/told", self.briefs()[-1].read_text(encoding="utf-8"))
+        self.assertIn("- **旧闻** (d): s\n".replace("*", ""), prompt)
+        text = self.briefs()[-1].read_text(encoding="utf-8")
+        self.assertNotIn("a.com/told", text)
+        self.assertIn(early, text)
+        self.assertNotIn(stale, text)
+
+    def test_one_bad_source_never_stops_the_brief(self):
+        hour = self.now - timedelta(hours=1)
+        good = self.rss(("Good", "https://a.com/good", hour, "x"))
+        self.site.pages.update({
+            "/good": (200, good), "/cut": ("cut", good), "/drip": ("drip", ""), "/moved": (308, "/good2"),
+            "/good2": (200, good.replace("a.com/good", "a.com/moved")), "/packed": (200, gzip.compress(good.replace("a.com/good", "a.com/packed").encode())),
+            "/half": (200, gzip.compress(good.encode())[:-20]), "/entity": (200, ('<?xml version="1.0" encoding="utf-16"?><!DOCTYPE rss [<!ENTITY a "b">]>' + good).encode("utf-16")),
+            "/html": (200, "<html><item/></html>"), "/bomb": (200, gzip.compress(b" " * 21_000_000))})
+        names = ("cut", "drip", "half", "entity", "html", "bomb", "good", "moved", "packed")
+        self.watch(people=[f"{name} | {self.url}/{name}" for name in names] + ["odd | http://[bad", "port | http://127.0.0.1:x/"])
+        code = "import sys; sys.path.insert(0, 'tools'); import radar; radar.SECONDS = 1; sys.argv = ['radar.py', '--sources']; radar.main()"
+        run = subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root, text=True, capture_output=True, env={"PATH": "/usr/bin:/bin", "HOME": str(self.base)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for name in ("good", "moved", "packed"):
+            self.assertIn(f"- {name}: 1 条", run.stdout)
+        failed = run.stdout.split("没有读到:")[1]
+        for name in ("cut", "drip", "half", "entity", "html", "bomb", "odd", "port"):
+            self.assertRegex(failed, rf"(?m)^- \S.*: (\w+, )*{name}\b")
+        self.assertIn("超过 1 秒", failed)
+        self.assertIn("内容太大", failed)
+
+    def test_a_post_may_come_back_as_news(self):
+        link = "https://a.com/both"
+        self.site.pages["/feed"] = (200, self.rss(("Both", link, self.now - timedelta(hours=1), "x"), ("Two", "https://a.com/two#rss", self.now - timedelta(hours=2), "x")))
+        self.watch(people=(f"Ann | {self.url}/feed",))
+        self.plan(posts=[{"id": 1, "summary": "一\u2028二"}], news=[self.story(link), self.story("https://a.com/two")], opened=[(link, 200), ("https://a.com/two", 200)])
+        self.assertEqual(self.radar(RAW="1").returncode, 0)
+        text = self.briefs()[-1].read_text(encoding="utf-8")
+        self.assertEqual((text.count(link + ")"), text.count("https://a.com/two)")), (1, 1))
+
+    def test_entries_on_one_page_stay_apart(self):
+        def notes(*days):
+            return "<rss><channel>" + "".join(f"<item><title>N{d}</title><link>https://d.com/notes#v{d}</link><pubDate>{format_datetime(self.now - timedelta(days=d))}</pubDate></item>"
+                                              f"<item><title>P{d}</title><link>https://d.com/show</link><pubDate>{format_datetime(self.now - timedelta(days=d))}</pubDate></item>" for d in days) + "</channel></rss>"
+        self.watch(people=(f"Ann | {self.url}/feed",))
+        self.site.pages["/feed"] = (200, notes(1, 2))
+        self.plan(posts=[{"id": n, "summary": "s"} for n in range(3)])
+        self.assertEqual(self.radar().returncode, 0)
+        first = self.briefs()[-1]
+        self.assertIn("https://d.com/notes#v1)", first.read_text(encoding="utf-8"))
+        first.rename(first.with_name(f"{datetime.now() - timedelta(days=1):%Y-%m-%d}.md"))
+        self.site.pages["/feed"] = (200, notes(0, 1, 2))
+        self.assertEqual(self.radar().returncode, 0)
+        prompt = json.loads((self.base / "seen.json").read_text())["stdin"].split("帖子 (JSON):")[1]
+        self.assertEqual(sorted(set(re.findall(r"[NP]\d", prompt))), ["N0", "P0", "P2"])  # P2 was over the limit yesterday.
+
+    def test_old_encodings_and_podcasts(self):
+        day = format_datetime(self.now - timedelta(hours=2))
+        item = f"<rss><channel><item><title>中文标题</title><link>https://c.com/1</link><pubDate>{day}</pubDate></item></channel></rss>"
+        for name in ("gb2312", "GBK", "big5", "euc-kr"):
+            text = item.replace("中文标题", {"big5": "中文標題", "euc-kr": "한국어"}.get(name, "中文标题"))
+            self.site.pages["/" + name] = (200, f'<?xml version="1.0" encoding = "{name}"?>{text}'.encode(name).replace(b"c.com/1", b"c.com/" + name.encode()))
+        self.site.pages["/blank"] = (200, '\n\n<?xml version="1.0" encoding="UTF-8"?>' + item)
+        self.site.pages["/cast"] = (200, f'<rss><channel><item><title>Cast</title><guid isPermaLink="false">1</guid><enclosure url="https://c.com/1.mp3"/><pubDate>{day}</pubDate></item></channel></rss>')
+        self.site.pages["/tube"] = (200, f'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:m="http://m"><entry><title>Video</title><link href="https://c.com/v"/><published>{self.now:%Y-%m-%dT%H:%M:%SZ}</published>'
+                                         '<m:group><m:description>long words</m:description></m:group></entry></feed>')
+        names = ("gb2312", "GBK", "big5", "euc-kr", "blank", "cast", "tube")
+        self.watch(people=[f"{name} | {self.url}/{name}" for name in names])
+        self.plan()
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("没有读到", self.briefs()[-1].read_text(encoding="utf-8"))
+        prompt = json.loads((self.base / "seen.json").read_text())["stdin"].split("帖子 (JSON):")[1]
+        items = {i["who"]: i["text"] for i in json.loads(prompt)}
+        self.assertEqual(sorted(items), sorted(names))
+        for name, title in (("gb2312", "中文标题"), ("GBK", "中文标题"), ("big5", "中文標題"), ("euc-kr", "한국어"), ("blank", "中文标题")):
+            self.assertIn(title, items[name])
+        self.assertIn("long words", items["tube"])
+
+    def test_dates_and_links_of_real_feeds(self):
+        day = f"{self.now - timedelta(days=1):%Y-%m-%d}"
+        self.site.pages["/atom"] = (200, f'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Only updated</title><link rel="alternate" type="application/pdf" href="/post.pdf"/><link type="text/html" href="/post"/><updated>{day}T08:00:00+0800</updated></entry></feed>')
+        self.site.pages["/guid"] = (200, f"<rss><channel><item><title>Day only</title><guid>https://g.com/1</guid><pubDate>{day}</pubDate></item>"
+                                         f"<item><title>Broken</title><link>http://[bad</link><pubDate>{day}</pubDate></item>"
+                                         f'<item><title>Id</title><guid isPermaLink="false">https://g.com/2</guid><pubDate>{day}</pubDate></item></channel></rss>')
+        self.site.pages["/undated"] = (200, self.rss(("A", "https://u.com/1", None, "x")))
+        self.site.pages["/empty"] = (200, "<rss><channel/></rss>")
+        self.watch(people=[f"{name} | {self.url}/{name}" for name in ("atom", "guid", "undated", "empty")])
+        self.plan(posts=[{"id": 0, "summary": "a"}, {"id": 1, "summary": "b"}, {"id": 2, "summary": "c"}])
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        text = self.briefs()[-1].read_text(encoding="utf-8")
+        self.assertIn(f"]({self.url}/post)", text)
+        self.assertIn("](https://g.com/1)", text)
+        self.assertNotIn("g.com/2", text)
+        self.assertIn("条目没有能用的日期或链接: undated", text)
+        self.assertNotIn("empty", text)
+        for when in ("Sat, 26 Dec 2026 10:00:00 +0800", "2026-12-26T10:00:00+0800", "2026-12-26 10:00:00 +08:00", "Sat, 26 Dec 2026 10:00:00 +08:00", "2026-12-26T02:00:00.1234567Z"):
+            self.assertEqual(radar.moment(when), datetime(2026, 12, 26, 2, tzinfo=timezone.utc), when)
+        for bad in ("", "昨天", "Mon, 99 Dec 2026 10:00:00 GMT", "Mon, 01 Jan 2026 10:00:00 +99999999999", "2026-13-01"):
+            self.assertIsNone(radar.moment(bad), bad)
+
+    def test_links_are_plain_and_keep_their_query(self):
+        for url, kept in (("https://A.com:443/x?utm_source=r&id=1#top", "https://a.com/x?id=1"), ("https://a.com/index.php?/archives/12.html", "https://a.com/index.php?/archives/12.html"), ("https://a.com", "https://a.com/"), ("https://a.com/#/post/1", "https://a.com/#/post/1"),
+                          ("https://例子.中国/文", "https://例子.中国/%E6%96%87"), ("http://a.com:8080/a(b)", "http://a.com:8080/a%28b%29"), ("https://a.com/?q=a)[x](https://b.c", "https://a.com/?q=a%29%5Bx%5D%28https://b.c")):
+            self.assertEqual(radar.clean(url), kept)
+            self.assertEqual(radar.clean(kept), kept)
+        for bad in ("https://a.b)<h2>x<img src=h", "https://a.com:x/", "https://u:p@a.com/", "javascript:alert(1)", "https://[::1]/", "https://", "https://\uff58.com/a", "https://www.x\u3002com/a", "https://a..b/"):
+            self.assertEqual(radar.clean(bad), "", bad)
+
+    def test_web_text_is_one_harmless_line(self):
+        for text in ("HTTPS://evil.test/a", "见www.evil.test/a", "obsidian://open?x=evil.test", "<b>&lt;img src=evil.test&gt;</b>", "<SCRIPT>evil.test", "[a](https://evil.test)", "ht\ntps://evil.test"):
+            self.assertNotIn("evil.test", radar.plain(text, 300).replace(" ", "") if "\n" not in text else "")
+            self.assertNotRegex(radar.plain(text, 300), r"://\S|www\.|<[/!?A-Za-z]|[\[\]]")
+        self.assertEqual(radar.plain("看https://a.com/x\u3002后面还有", 300), "看\u3002后面还有")
+        for kept in ("1 < 2 and 3 > 2", "延迟 <50 毫秒, 准确率 >90%", ">90% 通过", "C# 14 和 F#"):
+            self.assertEqual(radar.plain(kept, 300), kept)
+        self.assertEqual(radar.plain("# #标签 < b>x", 300), "标签 < b>x")
+        start = time.time()
+        for hostile in ("<" * 9_000_000, "<script " * 900_000, "a" * 9_000_000, "&lt;" * 900_000):
+            radar.plain(hostile, 300)
+        self.assertLess(time.time() - start, 5)
+
+    def test_odd_briefs_do_no_harm(self):
+        folder = self.root / "wiki/system/radar"
+        folder.mkdir()
+        future = f"{datetime.now() + timedelta(days=400):%Y-%m-%d}"
+        (folder / f"{future}.md").write_text(f"---\ntitle: t\nsummary: 未来\nscanned: {future}T00:00:00Z\n---\n", encoding="utf-8")
+        (folder / "2026-02-31.md").write_text("---\ntitle: t\nsummary: x\n---\n")
+        (folder / "abcd-ef-gh.md").write_text("x")
+        self.assertEqual(self.tool("notes.py", "list").returncode, 0)
+        self.site.pages["/feed"] = (200, self.rss(("Fresh", "https://a.com/fresh", self.now - timedelta(hours=1), "x")))
+        self.watch(topics=('AI "agents"',), people=(f"Ann | {self.url}/feed",))
+        self.plan(posts=[{"id": 0, "summary": "s"}], news=[{**self.story("https://n.com/1"), "topic": 'AI "agents"'}], opened=[("https://n.com/1", 200)])
+        run = self.radar()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        today = folder / f"{datetime.now():%Y-%m-%d}.md"
+        self.assertIn("a.com/fresh", today.read_text(encoding="utf-8"))
+        shown = self.tool("notes.py", "list").stdout
+        self.assertIn('2 条, AI "agents"', shown)
+        self.assertNotIn("未来", shown)
+        if os.geteuid():
+            today.chmod(0)
+            self.assertIn("读不了", self.tool("notes.py", "list").stdout)
+            self.assertEqual(self.radar("--sources").returncode, 0)
 
     def test_excluded_sources_do_not_start_a_brief(self):
         self.watch(topics=(), people=("A | https://x.com/a", "B | https://www.facebook.com/b", "C | https://twitter.com/c"))
@@ -956,22 +1186,65 @@ class RadarTests(Workspace):
         (folder / f"{datetime.now() - timedelta(days=5):%Y-%m-%d}.md").write_text("---\ntitle: t\nsummary: 2 条\n---\nzebra news\n", encoding="utf-8")
         status = json.loads(self.init("--status").stdout)
         self.assertEqual((status["pages"], status["last_brief"]), (pages, f"{datetime.now() - timedelta(days=5):%Y-%m-%d}"))
+        self.assertNotIn("没有更新", self.tool("notes.py", "list").stdout)
+        self.watch()
+        pages += 1
         shown = self.tool("notes.py", "list").stdout
         self.assertIn("已经 5 天没有更新", shown)
+        hidden = {"DIGITAL_ME_UNATTENDED": "1"}  # Unchecked web text must not steer the nightly agent.
+        self.assertNotIn("每日动态", self.tool("notes.py", "list", **hidden).stdout)
+        self.assertNotIn("zebra", self.tool("notes.py", "search", "zebra", **hidden).stdout.replace("radar", ""))
         self.assertIn("没有核实", self.tool("notes.py", "search", "zebra").stdout)
         self.assertIn(f"共 {pages} 页, 0 个问题", self.tool("notes.py", "check").stdout)
 
-    def test_nightly_stays_offline(self):
+    def nightly(self):
         self.plan()
         run = subprocess.run(["bash", str(self.root / "tools/nightly.sh")], cwd=self.root, text=True, capture_output=True,
                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.base)})
         self.assertEqual(run.returncode, 0, run.stderr)
-        argv = json.loads((self.base / "seen.json").read_text())["argv"]
-        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
-        self.assertNotIn("Web", argv[argv.index("--tools") + 1])
+        return json.loads((self.base / "seen.json").read_text())
+
+    def test_nightly_refuses_what_is_not_listed(self):
+        seen = self.nightly()
+        argv, wiki = seen["argv"], self.root / "wiki"
+        for flag in ("--restricted", "--strict-mcp-config", "--disable-slash-commands"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep,Bash")
         self.assertIn("# LLM Wiki", argv[argv.index("--append-system-prompt") + 1])
-        for rule in ("WebFetch", "WebSearch", "Edit(./**/system/IDENTITY.md)", "Edit(./**/system/WATCH.md)", "Read(./**/system/radar/**)"):
-            self.assertIn(rule, argv)
+        first, last = argv.index("--allowedTools"), argv.index("--disallowedTools")
+        self.assertEqual(argv[first + 1:last], [f"Edit(/{wiki}/**/*.md)", f"Edit(/{wiki}/**/*.pdf.txt)"])
+        for rule in ("WebFetch", "WebSearch", "Read(./.local/**)", "Read(./code/**)", f"Read(/{wiki}/system/radar/**)", f"Edit(/{wiki}/system/IDENTITY.md)",
+                     f"Edit(/{wiki}/system/WATCH.md)", f"Edit(/{wiki}/sources/**/*.md)", f"Edit(/{wiki}/**/CLAUDE.md)", f"Edit(/{wiki}/**/.*/**)"):
+            self.assertIn(rule, argv[last:])
+        hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
+        self.assertEqual(hook["matcher"], "Bash")
+        for text, code, said in (('{"tool_input": {"command": "python3 tools/notes.py list"}}', 0, '"allow"'), ('{"tool_input": {"command": "rm -r wiki"}}', 0, '"deny"'), ("broken", 2, "")):
+            run = subprocess.run(["sh", "-c", hook["hooks"][0]["command"]], input=text, text=True, capture_output=True, env={"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(self.root)})
+            self.assertEqual(run.returncode, code)
+            self.assertIn(said, run.stdout)
+        self.assertEqual((seen["env"]["DIGITAL_ME_UNATTENDED"], seen["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]), ("1", "1"))
+        self.assertNotIn("新增对话", argv[1])
+        self.tool("conversations.py", "--enable")
+        self.assertIn("新增对话", self.nightly()["argv"][1])
+
+    def test_nightly_follows_a_wiki_elsewhere(self):
+        (self.root / "wiki").rename(self.base / "my wiki")
+        (self.root / "config.yaml").write_text(f"digital_me_version: 1\nwiki_path: {self.base / 'my wiki'}\n")
+        argv = self.nightly()["argv"]
+        self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.base / "my wiki"))
+        self.assertIn(f"Edit(/{self.base / 'my wiki'}/**/*.md)", argv)
+
+    def test_nightly_commands(self):
+        for good in ("notes.py list", "notes.py list 2>&1", "notes.py check", "notes.py search 固件 升级", "notes.py file 'wiki/inbox/a (1).md'", """notes.py file 'wiki/inbox/O'"'"'Brien.md'""", 'notes.py log ingest "a & b, 改了 c"',
+                     "conversations.py", "conversations.py --ack 2026-12-26T10:00:00.123456+00:00"):
+            self.assertTrue(gate.ALLOWED.fullmatch("python3 tools/" + good), good)
+        for bad in ("notes.py snapshot", "notes.py", "notes.py search", "notes.py list; rm -r wiki", "notes.py search a && rm b", "notes.py search a | sh", "notes.py search a > wiki/CLAUDE.md", "notes.py search a\nrm b",
+                    "notes.py search $(rm b)", 'notes.py search "$(rm b)"', 'notes.py search "`rm b`"', "notes.py search =(rm b)", "notes.py search *(e:'rm b':)", "notes.py search <(rm b)", "notes.py search a &",
+                    'notes.py search "a\\" ; rm b "', "conversations.py --enable", "conversations.py --ack 1 --enable", "chats.py list", "../wiki/inbox/x.py"):
+            self.assertFalse(gate.ALLOWED.fullmatch("python3 tools/" + bad), bad)
+        for bad in ("cd wiki/inbox/a && python3 tools/notes.py list", "PYTHONPATH=wiki/inbox python3 tools/notes.py list", "cat .local/a", "grep -r x .", "rm -r wiki", ""):
+            self.assertFalse(gate.ALLOWED.fullmatch(bad), bad)
 
 
 if __name__ == "__main__":

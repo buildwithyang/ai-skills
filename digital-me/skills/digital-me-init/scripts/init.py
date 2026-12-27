@@ -226,6 +226,10 @@ def create(root, start, source):
     config.chmod(0o600)
 
 
+def same(file, template):
+    return file.is_file() and file.read_bytes() == template.read_bytes()
+
+
 def inspect(root):
     """What is done and the single next step. Read only."""
     folder = location(root)
@@ -242,6 +246,7 @@ def inspect(root):
         "sync_folder_added": (folder / ".stfolder").exists(),
         "conflicts": sum(1 for p in folder.rglob("*.sync-conflict-*") if ".stversions" not in p.parts),
         "digest_enabled": (root / ".local/digest.json").is_file(),
+        "rules": "current" if same(root / "AGENTS.md", assets / "AGENTS.md") else "differs",
         "watching": (folder / "system/WATCH.md").is_file(),
         "last_brief": max((p.stem for p in (folder / "system/radar").glob("????-??-??.md")), default=None),
     }
@@ -260,7 +265,7 @@ def inspect(root):
 
 NEXT = {
     "wait_sync": "这里还没有数据. 运行 init.py --sync 连接有数据的机器, 等 system/IDENTITY.md 出现后再检测一次. 不要在这里新建系统页.",
-    "identity": "IDENTITY 还是空的. 按 digital-me-init 的 \"认识用户\" 问, 写入 system/IDENTITY.md. 用户不想答时也写一行 \"先不问, 从聊天里了解\" 和日期.",
+    "identity": "IDENTITY 还是空的. 按 digital-me-init 的 \"认识用户\" 问, 写入 system/IDENTITY.md.",
     "schema": "SCHEMA 还没确认. 写好用途, 主题目录和敏感内容记不记, 给用户看过后, 删掉 \"待用户确认\" 那一行.",
     "conflicts": "有同步冲突文件. 运行 python3 tools/notes.py list 查看, 合并后再继续.",
     "ready": "可以使用了. 连接其他机器用 --sync, 定时任务用 --cron.",
@@ -348,11 +353,11 @@ def cron(root):
         print(f"""每日动态: 每天试三次, 写好一次就不再运行. 睡眠时错过的, 醒来后补上. 多台机器只在一台上启用:
   mkdir -p ~/Library/LaunchAgents && cp {shlex.quote(str(draft))} ~/Library/LaunchAgents/
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{name}.plist
-启用后马上运行一次. 几分钟后看 {private / "radar.log"}, 写出了今天的动态才算设好.
+启用后马上运行一次. 几分钟后看 {private / "radar.log"}, 写出了动态才算设好. 今天已经有动态时它会跳过, 要等明天的.
 停用:
   launchctl bootout gui/$(id -u)/{name} && rm ~/Library/LaunchAgents/{name}.plist
 
-每晚整理只放在常开的 Linux 机器上. 这台机器在对话里说 "整理今天的对话" 即可.""")
+每晚整理只放在常开的 Linux 机器上. 这台机器先同意启用对话整理, 之后说 "整理新对话" 即可, 启用前的读不到.""")
         return
     if system != "Linux":
         raise SystemExit("定时任务只支持 Linux 和 Mac")
@@ -360,7 +365,7 @@ def cron(root):
         raise SystemExit("工作区路径里有空格, 请换一个目录")
     print(f"""两个任务按需要加. 先手动各跑一次, 没问题再运行 crontab -e, 加入对应的一行 (按本机时区). 多台机器只在一台上启用.
 
-每日动态, 每天试三次, 写好一次就不再运行:
+每日动态, 每天试三次, 写好一次就不再运行. 今天手动跑过的, 明天有新的一页才算设好:
   python3 {root}/tools/radar.py
   7 {",".join(map(str, RADAR_HOURS))} * * * /usr/bin/env python3 {root}/tools/radar.py >> {root}/.local/radar.log 2>&1
 

@@ -164,6 +164,8 @@ def main():
     if settings.is_symlink() or settings.parent.is_symlink():
         raise SystemExit("配置路径异常")
     if args.enable:
+        if os.environ.get("DIGITAL_ME_UNATTENDED"):
+            raise SystemExit("无人值守时不能启用, 要用户同意")
         return enable(root, settings)
     if not settings.exists():
         raise SystemExit("还没有启用对话整理. 用户同意后运行 --enable")
@@ -192,7 +194,7 @@ def main():
         seen.update((provider, *row) for row in rows)
         if rows:
             batches.append(dict(provider=provider, source=ident.replace("-","")[:16], messages=rows))
-    print(json.dumps(dict(since=since.isoformat(), until=now.isoformat(), batches=batches),ensure_ascii=False))
+    print(json.dumps(dict(since=since.isoformat(), until=now.isoformat(), batches=batches), ensure_ascii=False, indent=1))  # Lines, so a long result can be read in parts.
 
 
 if __name__ == "__main__":
